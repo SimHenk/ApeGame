@@ -110,7 +110,12 @@ export class Hud {
 
   update(dt: number) {
     const p = this.game.human;
-    for (const r of RESOURCE_TYPES) this.resEls[r].textContent = String(Math.floor(p.resources[r]));
+    const store = this.game.storageCap(p);
+    for (const r of RESOURCE_TYPES) {
+      this.resEls[r].textContent = String(Math.floor(p.resources[r]));
+      this.resEls[r].classList.toggle('full', p.resources[r] >= store);
+      this.resEls[r].parentElement!.title = `${r}: ${Math.floor(p.resources[r])} of ${store} storage. Build a Storehouse for more room.`;
+    }
     const used = this.game.popUsed(p);
     const cap = this.game.popCap(p);
     this.resEls.pop.textContent = `${used}/${cap}`;
@@ -118,7 +123,7 @@ export class Hud {
     // hunger: show how fast the tribe eats, and warn when food is about to run out
     const eat = Math.round(this.game.foodUpkeepPerMinute(p));
     const foodBox = this.resEls.food.parentElement!;
-    foodBox.title = `Food. Your tribe eats ${eat} per minute. With no food, everyone starves and gets hurt.`;
+    foodBox.title = `Food: ${Math.floor(p.resources.food)} of ${store} storage. Your tribe eats ${eat} per minute. With no food, everyone starves and gets hurt.`;
     this.resEls.food.textContent = `${Math.floor(p.resources.food)}${eat ? ` (−${eat}/min)` : ''}`;
     this.resEls.food.classList.toggle('warn', p.resources.food < eat);
     const t = Math.floor(this.game.time);
@@ -229,6 +234,7 @@ export class Hud {
         const takers = units.filter((u) => u.def.id === into.armedFrom);
         if (!takers.length) continue;
         const hasHut = g.armingBuildings(p, into.id).length > 0;
+        if (!hasHut) continue; // only once there is a Weapon Hut, to keep the panel short
         const hutName = Object.values(f.buildings).find((b) => b.arms?.includes(into.id))?.name ?? 'weapon building';
         out.push({
           label: `Make ${into.name}`,

@@ -34,8 +34,8 @@ export class Controls {
     private canvas: HTMLCanvasElement,
   ) {
     const scene = game.scene;
-    const base = game.buildingsOf(game.human)[0];
-    this.target = base ? { x: base.x, z: base.z - 6 } : { x: 40, z: 40 };
+    const base = game.buildingsOf(game.human)[0] ?? game.spawnSpot(game.human);
+    this.target = { x: base.x, z: base.z - 6 };
     this.camera = new FreeCamera('cam', new Vector3(0, 40, 0), scene);
     this.camera.fov = 0.8;
     this.camera.minZ = 0.5;

@@ -98,6 +98,8 @@ export interface BuildingDef {
   popProvided?: number;
   /** Passive income, e.g. farms. */
   trickle?: { type: ResourceType; amount: number; interval: number };
+  /** Raises how much of each resource the tribe can store. */
+  storage?: number;
   /** Defensive tower: throws stones on its own, or spears when a spear unit sits inside. */
   tower?: TowerDef;
   look: BuildingLook;
@@ -132,6 +134,8 @@ export interface FactionDef {
   buildMenu: string[];
   startUnits: string[];
   startResources: Record<ResourceType, number>;
+  /** How much of each resource fits without any storage buildings. */
+  baseStorage: number;
   /** Every `interval` seconds each unit eats `food` (times its pop). */
   upkeep?: { food: number; interval: number; starveDamage: number };
 }

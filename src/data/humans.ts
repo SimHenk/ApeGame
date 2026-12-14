@@ -12,9 +12,12 @@ export const HUMANS: FactionDef = {
   playable: true,
   mainBuilding: 'campfireHall',
   worker: 'gatherer',
-  buildMenu: ['hut', 'farm', 'warLodge', 'toolMaker', 'tower', 'campfireHall'],
-  startUnits: ['gatherer', 'gatherer', 'gatherer', 'gatherer'],
-  startResources: { wood: 200, stone: 100, food: 200, iron: 0 },
+  buildMenu: ['campfireHall', 'hut', 'farm', 'storehouse', 'warLodge', 'toolMaker', 'tower'],
+  // no base at the start: walk somewhere and build the Campfire Hall yourself
+  startUnits: ['gatherer', 'gatherer', 'gatherer', 'gatherer', 'gatherer'],
+  startResources: { wood: 400, stone: 180, food: 200, iron: 0 },
+  // each resource is capped; the Campfire Hall and Storehouses raise the cap
+  baseStorage: 500,
   // everyone eats: 1 food per person every 12 s (5 per minute)
   upkeep: { food: 1, interval: 12, starveDamage: 4 },
   units: {
@@ -118,7 +121,7 @@ export const HUMANS: FactionDef = {
     campfireHall: {
       id: 'campfireHall',
       name: 'Campfire Hall',
-      description: 'Main base. Trains gatherers and receives resources.',
+      description: 'Main base. Trains gatherers and the Leader, receives resources, +200 storage. Build your first one wherever you like.',
       cost: { wood: 300, stone: 150 },
       buildTime: 60,
       hp: 1500,
@@ -127,8 +130,9 @@ export const HUMANS: FactionDef = {
       trains: ['gatherer', 'leader'],
       dropOff: true,
       popProvided: 10,
+      storage: 200,
       look: 'mainHut',
-      hotkey: 'R',
+      hotkey: 'Q',
     },
     hut: {
       id: 'hut',
@@ -141,7 +145,7 @@ export const HUMANS: FactionDef = {
       size: 4,
       popProvided: 6,
       look: 'house',
-      hotkey: 'Q',
+      hotkey: 'W',
     },
     farm: {
       id: 'farm',
@@ -154,7 +158,7 @@ export const HUMANS: FactionDef = {
       size: 6,
       trickle: { type: 'food', amount: 3, interval: 4 },
       look: 'farm',
-      hotkey: 'W',
+      hotkey: 'E',
     },
     warLodge: {
       id: 'warLodge',
@@ -168,7 +172,7 @@ export const HUMANS: FactionDef = {
       arms: ['spearThrower', 'spearCarrier'],
       researches: ['flintTips', 'ironTips'],
       look: 'barracks',
-      hotkey: 'E',
+      hotkey: 'V',
     },
     tower: {
       id: 'tower',
@@ -192,6 +196,20 @@ export const HUMANS: FactionDef = {
       },
       look: 'tower',
       hotkey: 'T',
+    },
+    storehouse: {
+      id: 'storehouse',
+      name: 'Storehouse',
+      description: 'Room for +400 of every resource. Gatherers can drop off resources here too, so build one near far-away wood, stone or iron.',
+      cost: { wood: 100 },
+      buildTime: 20,
+      hp: 400,
+      armor: 1,
+      size: 4,
+      dropOff: true,
+      storage: 400,
+      look: 'storage',
+      hotkey: 'R',
     },
     toolMaker: {
       id: 'toolMaker',

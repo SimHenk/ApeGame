@@ -112,27 +112,27 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- setup
+  /**
+   * Nobody starts with a base: the tribe arrives at its spawn spot with
+   * enough resources to build a Campfire Hall wherever it wants.
+   */
   private setupStart(p: Player) {
     const spot = this.map.baseSpots.find((s) => s.player === p.index) ?? this.map.baseSpots[p.index];
-    const def = p.faction.buildings[p.faction.mainBuilding];
-    const [scx, scz] = this.grid.cellOf(spot.x, spot.z);
-    let cx = scx - Math.floor(def.size / 2);
-    let cz = scz - Math.floor(def.size / 2);
-    if (!this.grid.isAreaFree(cx, cz, def.size, def.size)) {
-      const spotFree = this.findBuildSpot(def, spot, 20);
-      if (spotFree) [cx, cz] = spotFree;
-    }
-    const hall = this.createBuilding(p, def, cx, cz, true);
-    // gatherers in front of the hall, facing the map centre
-    const toCentre = { x: this.map.size / 2 - hall.x, z: this.map.size / 2 - hall.z };
+    // a small circle, facing the map centre
+    const toCentre = { x: this.map.size / 2 - spot.x, z: this.map.size / 2 - spot.z };
     const len = Math.hypot(toCentre.x, toCentre.z) || 1;
+    const n = p.faction.startUnits.length;
     p.faction.startUnits.forEach((uid, i) => {
-      const off = def.size / 2 + 2;
-      const side = (i - (p.faction.startUnits.length - 1) / 2) * 1.4;
-      const px = hall.x + (toCentre.x / len) * off - (toCentre.z / len) * side;
-      const pz = hall.z + (toCentre.z / len) * off + (toCentre.x / len) * side;
-      this.spawnUnit(p, p.faction.units[uid], { x: px, z: pz });
+      const a = (i / n) * Math.PI * 2;
+      const at = { x: spot.x + Math.cos(a) * 1.6 + (toCentre.x / len) * 2, z: spot.z + Math.sin(a) * 1.6 + (toCentre.z / len) * 2 };
+      this.spawnUnit(p, p.faction.units[uid], at);
     });
+  }
+
+  /** Where a player's tribe starts (for the camera and the AI). */
+  spawnSpot(p: Player): Point {
+    const spot = this.map.baseSpots.find((s) => s.player === p.index) ?? this.map.baseSpots[p.index];
+    return { x: spot.x, z: spot.z };
   }
 
   // ---------------------------------------------------------------- creation
@@ -262,6 +262,25 @@ export class Game {
   missing(p: Player, cost: Cost): string {
     return RESOURCE_TYPES.filter((r) => p.resources[r] < (cost[r] ?? 0)).join(' and ');
   }
+  /** How much of each resource the player can keep. */
+  storageCap(p: Player) {
+    let n = p.faction.baseStorage;
+    for (const b of this.buildings) if (b.owner === p && b.alive && b.complete) n += b.def.storage ?? 0;
+    return n;
+  }
+
+  private lastFullWarning = -999;
+  /** Add gathered resources; anything above the storage cap is lost. */
+  addResource(p: Player, type: ResourceType, n: number) {
+    const cap = this.storageCap(p);
+    const room = Math.max(0, cap - p.resources[type]);
+    p.resources[type] += Math.min(n, room);
+    if (n > room && p === this.human && this.time - this.lastFullWarning > 20) {
+      this.lastFullWarning = this.time;
+      this.message(`Your storage is full (${cap}). Build a Storehouse to keep more!`);
+    }
+  }
+
   popUsed(p: Player) {
     let n = 0;
     for (const u of this.units) if (u.owner === p && u.alive) n += u.def.pop;
@@ -938,7 +957,7 @@ export class Game {
           break;
         }
         if (drop.edgeDistance(u) - u.radius <= 0.7) {
-          if (u.carryType) u.owner.resources[u.carryType] += u.carryAmount;
+          if (u.carryType) this.addResource(u.owner, u.carryType, u.carryAmount);
           u.carryAmount = 0;
           u.carryType = null;
           this.resumeGather(u, o);
@@ -1257,7 +1276,7 @@ export class Game {
       b.trickleTimer += dt;
       if (b.trickleTimer >= b.def.trickle.interval) {
         b.trickleTimer -= b.def.trickle.interval;
-        b.owner.resources[b.def.trickle.type] += b.def.trickle.amount;
+        this.addResource(b.owner, b.def.trickle.type, b.def.trickle.amount);
       }
     }
     const item = b.queue[0];
@@ -1465,7 +1484,10 @@ export class Game {
   private checkVictory() {
     for (const p of this.players) {
       if (p.defeated) continue;
-      if (!this.buildings.some((b) => b.owner === p && b.alive)) {
+      // out when the tribe has no buildings and nobody left who could build one
+      const hasBuilding = this.buildings.some((b) => b.owner === p && b.alive);
+      const canRebuild = this.units.some((u) => u.owner === p && u.alive && u.def.canBuild);
+      if (!hasBuilding && !canRebuild) {
         p.defeated = true;
         // remaining units of a defeated player give up
         for (const u of this.units) if (u.owner === p) this.kill(u);
