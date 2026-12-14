@@ -2,6 +2,7 @@ import type { Mesh, TransformNode } from '@babylonjs/core';
 import type { BuildingDef, FactionDef, ResourceType, UnitDef } from '../data/types';
 import type { MapResourceData, MapResourceKind } from '../world/mapTypes';
 import type { Point } from './Grid';
+import type { UnitRig } from './meshes';
 
 export class Player {
   resources: Record<ResourceType, number>;
@@ -77,6 +78,8 @@ export class Unit extends Entity {
   body!: TransformNode;
   tool!: TransformNode;
   carryMesh!: Mesh;
+  /** animated parts of the model (see animate.ts) */
+  rig!: UnitRig;
   constructor(owner: Player, public def: UnitDef) {
     super(owner, def.hp);
   }

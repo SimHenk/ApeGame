@@ -116,7 +116,7 @@ function paint(kind: TextureKind, ctx: Ctx, size: number) {
       strokes(ctx, size, r, 420, size * 0.04, 1.4, Math.PI / 2, 0.6, 150, 255, 0.35);
       break;
     case 'thatch':
-      strokes(ctx, size, r, 380, size * 0.16, 2, Math.PI / 2, 0.25, 140, 255, 0.4);
+      strokes(ctx, size, r, 300, size * 0.12, 1.5, Math.PI / 2, 0.25, 175, 255, 0.3);
       break;
   }
 }

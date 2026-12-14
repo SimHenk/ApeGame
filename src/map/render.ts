@@ -211,6 +211,23 @@ function lumpy(mesh: Mesh, amount: number, seed: number): Mesh {
   mesh.updateVerticesData('position', pos);
   const normals: number[] = [];
   VertexData.ComputeNormals(pos, mesh.getIndices()!, normals);
+  // smooth: vertices at the same spot share one averaged normal
+  const sum = new Map<string, [number, number, number]>();
+  for (let i = 0; i < pos.length; i += 3) {
+    const kk = key(i);
+    const acc = sum.get(kk) ?? [0, 0, 0];
+    acc[0] += normals[i];
+    acc[1] += normals[i + 1];
+    acc[2] += normals[i + 2];
+    sum.set(kk, acc);
+  }
+  for (let i = 0; i < pos.length; i += 3) {
+    const [x, y, z] = sum.get(key(i))!;
+    const l = Math.hypot(x, y, z) || 1;
+    normals[i] = x / l;
+    normals[i + 1] = y / l;
+    normals[i + 2] = z / l;
+  }
   mesh.updateVerticesData('normal', normals);
   return mesh;
 }
@@ -219,7 +236,7 @@ function templates(scene: Scene): Record<string, Mesh> {
   const t: Record<string, Mesh> = {};
   const P = (m: Mesh, hex: string, tex: TextureKind) => paint(m, C(hex), tex, scene);
   const blob = (r: number, seed: number) =>
-    lumpy(MeshBuilder.CreateSphere('b', { diameter: r * 2, segments: 5, updatable: true }, scene), 0.22, seed);
+    lumpy(MeshBuilder.CreateIcoSphere('b', { radius: r, subdivisions: 2, flat: false, updatable: true }, scene), 0.22, seed);
 
   // jungle tree: chunky curved trunk with round, puffy leaf blobs
   {
@@ -265,7 +282,7 @@ function templates(scene: Scene): Record<string, Mesh> {
       parts.push(f);
     }
     for (let i = 0; i < 3; i++) {
-      const nut = P(MeshBuilder.CreateSphere('c', { diameter: 0.3, segments: 4 }, scene), '#6b4a2b', 'grain');
+      const nut = P(MeshBuilder.CreateSphere('c', { diameter: 0.3, segments: 2 }, scene), '#6b4a2b', 'grain');
       nut.position.set(0.85 + Math.cos(i * 2.1) * 0.25, 4.15, Math.sin(i * 2.1) * 0.25);
       parts.push(nut);
     }
@@ -290,9 +307,9 @@ function templates(scene: Scene): Record<string, Mesh> {
     const b2 = P(blob(0.55, 8), '#4b8d2c', 'leaf');
     b2.position.set(0.45, 0.45, 0.35);
     const parts: Mesh[] = [b, b2];
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 8; i++) {
       const a = i * 2.4;
-      const berry = P(MeshBuilder.CreateSphere('be', { diameter: 0.26, segments: 4 }, scene), i % 3 ? '#e0245e' : '#8e24aa', 'grain');
+      const berry = P(MeshBuilder.CreateSphere('be', { diameter: 0.28, segments: 2 }, scene), i % 3 ? '#e0245e' : '#8e24aa', 'grain');
       berry.position.set(Math.cos(a) * 0.75, 0.4 + (i % 3) * 0.22, Math.sin(a) * 0.75);
       parts.push(berry);
     }

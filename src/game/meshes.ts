@@ -8,6 +8,36 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import type { BuildingLook, ResourceType, UnitLook } from '../data/types';
+import { getTexture, type TextureKind } from '../style/textures';
+
+/** Animated parts of a unit model (see animate.ts). */
+export interface UnitRig {
+  body: TransformNode;
+  head: TransformNode;
+  /** hip pivots, left and right; rotation.x < 0 swings the leg forward */
+  legs: [TransformNode, TransformNode];
+  /** shoulder pivots, left and right; rotation.x < 0 raises the arm forward */
+  arms: [TransformNode, TransformNode];
+  axe: TransformNode;
+  hammer: TransformNode;
+  spear: TransformNode | null;
+  loads: Record<ResourceType, TransformNode>;
+  walkPhase: number;
+  workPhase: number;
+  lastBeat: number;
+}
+
+const BUILDING_TEX: Record<string, TextureKind> = {
+  '#c9a256': 'thatch',
+  '#d8c14a': 'thatch',
+  '#8b5e34': 'bark',
+  '#5b3b22': 'bark',
+  '#3d2814': 'bark',
+  '#4a3420': 'bark',
+  '#8f8a80': 'stone',
+  '#6e4a2a': 'ground',
+  '#e8e0c8': 'grain',
+};
 
 /** Builds simple low-poly placeholder models out of primitive shapes. */
 export class MeshFactory {
@@ -15,8 +45,8 @@ export class MeshFactory {
 
   constructor(private scene: Scene) {}
 
-  mat(hex: string, emissive = false): StandardMaterial {
-    const key = hex + (emissive ? 'e' : '');
+  mat(hex: string, emissive = false, tex?: TextureKind): StandardMaterial {
+    const key = hex + (emissive ? 'e' : '') + (tex ?? '');
     let m = this.mats.get(key);
     if (!m) {
       m = new StandardMaterial('m' + key, this.scene);
@@ -27,67 +57,154 @@ export class MeshFactory {
         m.emissiveColor = c;
         m.disableLighting = true;
       }
+      if (tex) m.diffuseTexture = getTexture(this.scene, tex);
       this.mats.set(key, m);
     }
     return m;
   }
 
-  private part(mesh: Mesh, parent: TransformNode, hex: string, pos?: Vector3): Mesh {
+  private part(mesh: Mesh, parent: TransformNode, hex: string, pos?: Vector3, tex?: TextureKind): Mesh {
     mesh.parent = parent;
-    mesh.material = this.mat(hex);
+    mesh.material = this.mat(hex, false, tex);
     if (pos) mesh.position.copyFrom(pos);
     return mesh;
   }
 
-  unit(look: UnitLook, team: string): { root: TransformNode; body: TransformNode; tool: TransformNode; carry: Mesh } {
+  /** Goofy cave-person: big head, googly eyes, pot belly, long arms and stubby legs, rigged for animation. */
+  unit(look: UnitLook, team: string): { root: TransformNode; body: TransformNode; tool: TransformNode; carry: Mesh; rig: UnitRig } {
     const s = this.scene;
     const root = new TransformNode('unit', s);
     root.scaling.setAll(1.25);
     const body = new TransformNode('body', s);
     body.parent = root;
-    const skin = '#c99a6b';
-    const hide = '#8a5a33';
+    const node = (name: string, parent: TransformNode, x: number, y: number, z: number) => {
+      const n = new TransformNode(name, s);
+      n.parent = parent;
+      n.position.set(x, y, z);
+      return n;
+    };
+    const skin = '#d4a072';
+    const hide = '#9a6a3c';
+    const hair = '#3b2616';
+    const warrior = look !== 'worker';
 
-    // legs
+    // legs: pivot at the hip, short and stubby with big flat feet
+    const legs: TransformNode[] = [];
     for (const side of [-1, 1]) {
-      this.part(MeshBuilder.CreateBox('leg', { width: 0.18, height: 0.55, depth: 0.2 }, s), body, '#5b3b22', new Vector3(0.13 * side, 0.28, 0));
+      const hip = node('hip', body, 0.13 * side, 0.5, 0);
+      this.part(MeshBuilder.CreateCylinder('leg', { height: 0.42, diameterTop: 0.17, diameterBottom: 0.13, tessellation: 6 }, s), hip, skin, new Vector3(0, -0.21, 0), 'grain');
+      const foot = this.part(MeshBuilder.CreateSphere('foot', { diameter: 0.3, segments: 4 }, s), hip, '#7a5232', new Vector3(0, -0.45, 0.07), 'fur');
+      foot.scaling.set(0.75, 0.35, 1.15);
+      legs.push(hip);
     }
-    // torso: hide clothing for workers, team-colored for soldiers
-    const torsoColor = look === 'worker' ? hide : team;
-    this.part(MeshBuilder.CreateCylinder('torso', { height: 0.65, diameterTop: 0.42, diameterBottom: 0.52, tessellation: 8 }, s), body, torsoColor, new Vector3(0, 0.85, 0));
-    // team sash/belt so every unit shows its color
-    this.part(MeshBuilder.CreateCylinder('belt', { height: 0.12, diameter: 0.55, tessellation: 8 }, s), body, team, new Vector3(0, 0.6, 0));
-    this.part(MeshBuilder.CreateSphere('head', { diameter: 0.38, segments: 6 }, s), body, skin, new Vector3(0, 1.38, 0));
-    // hair
-    this.part(MeshBuilder.CreateSphere('hair', { diameter: 0.4, segments: 5, slice: 0.5 }, s), body, '#3b2616', new Vector3(0, 1.42, -0.02));
-
-    const tool = new TransformNode('tool', s);
-    tool.parent = body;
-    tool.position.set(0.32, 0.95, 0.05);
-    if (look === 'worker') {
-      this.part(MeshBuilder.CreateCylinder('handle', { height: 0.7, diameter: 0.06, tessellation: 5 }, s), tool, '#6b4a2b', new Vector3(0, 0.1, 0.15)).rotation.x = Math.PI / 2.6;
-      this.part(MeshBuilder.CreateBox('axehead', { width: 0.08, height: 0.18, depth: 0.22 }, s), tool, '#8d8d8d', new Vector3(0, 0.25, 0.42));
-    } else if (look === 'spear') {
-      const shaft = this.part(MeshBuilder.CreateCylinder('spear', { height: 2.0, diameter: 0.06, tessellation: 5 }, s), tool, '#6b4a2b', new Vector3(0, 0.3, 0.1));
-      shaft.rotation.x = 0.2;
-      this.part(MeshBuilder.CreateCylinder('tip', { height: 0.3, diameterTop: 0, diameterBottom: 0.14, tessellation: 4 }, s), tool, '#d8d2c4', new Vector3(0, 1.4, 0.32)).rotation.x = 0.2;
-      // shield on other arm
-      const shield = this.part(MeshBuilder.CreateCylinder('shield', { height: 0.06, diameter: 0.55, tessellation: 10 }, s), body, team, new Vector3(-0.33, 0.9, 0.1));
-      shield.rotation.z = Math.PI / 2;
-    } else {
-      const bow = this.part(MeshBuilder.CreateTorus('bow', { diameter: 0.9, thickness: 0.05, tessellation: 12 }, s), tool, '#7a5230', new Vector3(0, 0.1, 0.2));
-      bow.rotation.y = Math.PI / 2;
-      bow.scaling.set(1, 1, 0.4);
-      // quiver
-      this.part(MeshBuilder.CreateCylinder('quiver', { height: 0.5, diameter: 0.16, tessellation: 6 }, s), body, '#6b4a2b', new Vector3(-0.1, 1.0, -0.28)).rotation.x = -0.3;
-      this.part(MeshBuilder.CreateCylinder('hood', { height: 0.3, diameterTop: 0.0, diameterBottom: 0.44, tessellation: 8 }, s), body, team, new Vector3(0, 1.6, 0));
+    // pot belly with a hide wrap and a team-coloured belt
+    const torso = this.part(MeshBuilder.CreateSphere('torso', { diameter: 0.66, segments: 6 }, s), body, skin, new Vector3(0, 0.84, 0.02), 'grain');
+    torso.scaling.set(1, 1.05, 0.9);
+    const wrap = this.part(MeshBuilder.CreateCylinder('wrap', { height: 0.34, diameterTop: 0.62, diameterBottom: 0.66, tessellation: 8 }, s), body, warrior ? '#6e4a2a' : hide, new Vector3(0, 0.62, 0.02), 'fur');
+    wrap.scaling.z = 0.92;
+    this.part(MeshBuilder.CreateCylinder('belt', { height: 0.09, diameter: 0.66, tessellation: 8 }, s), body, team, new Vector3(0, 0.78, 0.02));
+    if (warrior) {
+      // team-coloured sash across the chest
+      const sash = this.part(MeshBuilder.CreateTorus('sash', { diameter: 0.64, thickness: 0.07, tessellation: 12 }, s), body, team, new Vector3(0, 0.9, 0.02));
+      sash.rotation.z = 0.75;
+      sash.scaling.set(1, 1, 0.92);
     }
 
-    const carry = MeshBuilder.CreateBox('carry', { size: 0.32 }, s);
+    // head: big, round, with brow ridge, googly eyes, a fat nose and wild hair
+    const head = node('head', body, 0, 1.12, 0.02);
+    this.part(MeshBuilder.CreateSphere('head', { diameter: 0.6, segments: 6 }, s), head, skin, new Vector3(0, 0.27, 0), 'grain');
+    this.part(MeshBuilder.CreateBox('brow', { width: 0.44, height: 0.08, depth: 0.14 }, s), head, '#b98256', new Vector3(0, 0.38, 0.22), 'grain');
+    for (const side of [-1, 1]) {
+      this.part(MeshBuilder.CreateSphere('eye', { diameter: 0.16, segments: 5 }, s), head, '#fbfbf3', new Vector3(0.1 * side, 0.3, 0.24));
+      // slightly cross-eyed pupils
+      this.part(MeshBuilder.CreateSphere('pupil', { diameter: 0.07, segments: 4 }, s), head, '#141414', new Vector3(0.085 * side, 0.29, 0.31));
+      this.part(MeshBuilder.CreateSphere('ear', { diameter: 0.14, segments: 4 }, s), head, skin, new Vector3(0.3 * side, 0.27, 0), 'grain');
+    }
+    this.part(MeshBuilder.CreateSphere('nose', { diameter: 0.15, segments: 4 }, s), head, '#c98a62', new Vector3(0, 0.2, 0.3), 'grain');
+    this.part(MeshBuilder.CreateBox('mouth', { width: 0.14, height: 0.03, depth: 0.03 }, s), head, '#5a2e1e', new Vector3(0, 0.1, 0.27));
+    const cap = this.part(MeshBuilder.CreateSphere('hair', { diameter: 0.63, segments: 5, slice: 0.5 }, s), head, hair, new Vector3(0, 0.31, -0.03), 'fur');
+    cap.rotation.x = -0.25;
+    for (let i = 0; i < 4; i++) {
+      const tuft = this.part(MeshBuilder.CreateCylinder('tuft', { height: 0.22, diameterTop: 0, diameterBottom: 0.12, tessellation: 4 }, s), head, hair, new Vector3(-0.12 + i * 0.08, 0.6, -0.04 + (i % 2) * 0.06), 'fur');
+      tuft.rotation.z = (i - 1.5) * 0.35;
+      tuft.rotation.x = -0.2;
+    }
+    if (warrior) {
+      this.part(MeshBuilder.CreateTorus('band', { diameter: 0.56, thickness: 0.07, tessellation: 12 }, s), head, team, new Vector3(0, 0.4, 0));
+      const feather = this.part(MeshBuilder.CreateBox('feather', { width: 0.04, height: 0.42, depth: 0.12 }, s), head, '#f3efe2', new Vector3(0.22, 0.6, -0.12));
+      feather.rotation.z = -0.35;
+    }
+
+    // arms: pivot at the shoulder, long and dangly; hands carry the tools
+    const arms: TransformNode[] = [];
+    const hands: TransformNode[] = [];
+    for (const side of [-1, 1]) {
+      const shoulder = node('shoulder', body, 0.33 * side, 1.0, 0.02);
+      shoulder.rotation.z = 0.12 * side;
+      this.part(MeshBuilder.CreateCylinder('arm', { height: 0.5, diameterTop: 0.17, diameterBottom: 0.13, tessellation: 6 }, s), shoulder, skin, new Vector3(0, -0.25, 0), 'grain');
+      const hand = node('hand', shoulder, 0, -0.52, 0);
+      this.part(MeshBuilder.CreateSphere('fist', { diameter: 0.21, segments: 5 }, s), hand, skin, undefined, 'grain');
+      arms.push(shoulder);
+      hands.push(hand);
+    }
+    const tool = hands[1];
+
+    // tools in the right hand; local +z points away from the fist
+    const axe = node('axe', tool, 0, 0, 0);
+    {
+      const h = this.part(MeshBuilder.CreateCylinder('handle', { height: 0.62, diameter: 0.05, tessellation: 5 }, s), axe, '#7a5534', new Vector3(0, 0, 0.24), 'bark');
+      h.rotation.x = Math.PI / 2;
+      const head = this.part(MeshBuilder.CreateCylinder('axehead', { height: 0.08, diameterTop: 0.3, diameterBottom: 0.3, tessellation: 3 }, s), axe, '#8f8b85', new Vector3(0, 0.1, 0.5), 'stone');
+      head.rotation.z = Math.PI / 2;
+      head.scaling.set(1, 1, 0.7);
+    }
+    const hammer = node('hammer', tool, 0, 0, 0);
+    {
+      const h = this.part(MeshBuilder.CreateCylinder('handle', { height: 0.55, diameter: 0.05, tessellation: 5 }, s), hammer, '#7a5534', new Vector3(0, 0, 0.2), 'bark');
+      h.rotation.x = Math.PI / 2;
+      const head = this.part(MeshBuilder.CreateSphere('stonehead', { diameter: 0.24, segments: 4 }, s), hammer, '#9a958c', new Vector3(0, 0, 0.48), 'stone');
+      head.scaling.set(1.3, 0.85, 0.85);
+    }
+    let spear: TransformNode | null = null;
+    if (warrior) {
+      spear = node('spear', tool, 0, 0, 0);
+      const shaft = this.part(MeshBuilder.CreateCylinder('shaft', { height: 1.9, diameter: 0.05, tessellation: 5 }, s), spear, '#7a5534', new Vector3(0, 0, 0.3), 'bark');
+      shaft.rotation.x = Math.PI / 2;
+      const tip = this.part(MeshBuilder.CreateCylinder('tip', { height: 0.26, diameterTop: 0, diameterBottom: 0.12, tessellation: 4 }, s), spear, '#d8d2c4', new Vector3(0, 0, 1.36), 'stone');
+      tip.rotation.x = Math.PI / 2;
+      // spare spears on the back
+      for (const dx of [-0.06, 0.06]) {
+        const back = this.part(MeshBuilder.CreateCylinder('backspear', { height: 1.3, diameter: 0.04, tessellation: 4 }, s), body, '#7a5534', new Vector3(dx, 1.05, -0.3), 'bark');
+        back.rotation.z = 0.5 + dx * 2;
+        back.rotation.x = -0.15;
+      }
+    }
+
+    // carried loads sit on the head, held with both hands (goofy!)
+    const carry = new Mesh('carry', s);
     carry.parent = body;
-    carry.position.set(0, 1.0, -0.36);
-    carry.isVisible = false;
-    return { root, body, tool, carry };
+    carry.position.set(0, 1.78, 0.08);
+    const loads: Record<ResourceType, TransformNode> = {
+      wood: node('load-wood', carry, 0, 0, 0),
+      stone: node('load-stone', carry, 0, 0, 0),
+      food: node('load-food', carry, 0, 0, 0),
+    };
+    for (const dz of [-0.07, 0.07]) {
+      const log = this.part(MeshBuilder.CreateCylinder('log', { height: 0.8, diameter: 0.15, tessellation: 6 }, s), loads.wood, '#8b5a2b', new Vector3(0, dz === -0.07 ? 0 : 0.11, dz), 'bark');
+      log.rotation.z = Math.PI / 2;
+    }
+    const rock = this.part(MeshBuilder.CreateSphere('rock', { diameter: 0.42, segments: 4 }, s), loads.stone, '#9e9a93', new Vector3(0, 0.08, 0), 'stone');
+    rock.scaling.set(1.15, 0.8, 1);
+    const bundle = this.part(MeshBuilder.CreateSphere('bundle', { diameter: 0.4, segments: 5 }, s), loads.food, '#6c9a3a', new Vector3(0, 0.06, 0), 'leaf');
+    bundle.scaling.y = 0.6;
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.26;
+      this.part(MeshBuilder.CreateSphere('berry', { diameter: 0.12, segments: 4 }, s), loads.food, i % 2 ? '#d81b60' : '#8e24aa', new Vector3(Math.cos(a) * 0.1, 0.17, Math.sin(a) * 0.1));
+    }
+    for (const n of Object.values(loads)) n.setEnabled(false);
+
+    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
+    return { root, body, tool, carry, rig };
   }
 
   carryColor(type: ResourceType) {
@@ -152,6 +269,12 @@ export class MeshFactory {
         this.flag(root, team, new Vector3(0, 4.2, 0), 1.8);
         break;
       }
+    }
+    // a little surface texture on wood, thatch and stone
+    for (const m of root.getChildMeshes()) {
+      const mat = m.material as StandardMaterial | null;
+      const tex = mat && !mat.disableLighting ? BUILDING_TEX[mat.diffuseColor.toHexString().toLowerCase()] : undefined;
+      if (tex) m.material = this.mat(mat!.diffuseColor.toHexString(), false, tex);
     }
     return root;
   }
