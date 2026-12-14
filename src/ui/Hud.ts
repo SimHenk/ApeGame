@@ -60,6 +60,7 @@ export class Hud {
           <li><b>A</b> then left click: attack-move</li>
           <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
           <li><b>Q W E R</b> use the buttons in the command panel</li>
+          <li><b>D</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers</li>
           <li><b>Ctrl + 1–9</b> save a group, <b>1–9</b> select it</li>
           <li><b>Arrow keys</b>, screen edge or <b>middle mouse drag</b>: move the camera. <b>Wheel</b>: zoom</li>
           <li><b>Space</b> jump to selection or your base</li>
@@ -160,6 +161,26 @@ export class Hud {
           });
         }
       }
+      // arm selected gatherers into warriors (needs a finished Weapon Hut)
+      for (const into of Object.values(f.units).filter((d) => d.armedFrom)) {
+        const takers = units.filter((u) => u.def.id === into.armedFrom);
+        if (!takers.length) continue;
+        const hasHut = g.armingBuildings(p, into.id).length > 0;
+        const hutName = Object.values(f.buildings).find((b) => b.arms?.includes(into.id))?.name ?? 'weapon building';
+        out.push({
+          label: `Make ${into.name}`,
+          hotkey: 'D',
+          cost: into.cost,
+          tip: hasHut
+            ? `Walk to the ${hutName} and pick up weapons. Cost is per unit. ${into.description}`
+            : `Build a ${hutName} first. ${into.description}`,
+          enabled: hasHut && g.canAfford(p, into.cost),
+          run: () => {
+            const n = g.orderArm(takers, into.id);
+            if (!n) this.toast(`Build a ${hutName} first`);
+          },
+        });
+      }
       out.push({ label: 'Attack-move', hotkey: 'A', tip: 'Walk to a spot and fight anything on the way.', enabled: true, run: () => this.controls.setAttackMove(true) });
       out.push({ label: 'Stop', hotkey: 'S', tip: 'Stop what they are doing.', enabled: true, run: () => this.controls.stopSelected() });
       return out;
@@ -177,6 +198,24 @@ export class Hud {
           run: () => {
             const err = g.enqueue(b, 'unit', id);
             if (err) this.toast(err);
+            this.refresh(true);
+          },
+        });
+      }
+      for (const id of b.def.arms ?? []) {
+        const def = f.units[id];
+        const from = def.armedFrom ? f.units[def.armedFrom] : null;
+        if (!from) continue;
+        out.push({
+          label: `Arm a ${from.name}`,
+          hotkey: def.hotkey,
+          cost: def.cost,
+          tip: `Call the nearest ${from.name} here to become a ${def.name}. ${def.description} HP ${def.hp}, damage ${def.damage}, range ${def.attackRange}.`,
+          enabled: g.canAfford(p, def.cost),
+          run: () => {
+            const pick = this.pickForArming(b, from.id);
+            if (!pick) this.toast(`No free ${from.name} to arm`);
+            else g.orderArm([pick], id, b);
             this.refresh(true);
           },
         });
@@ -200,6 +239,22 @@ export class Hud {
       }
     }
     return out;
+  }
+
+  /** Nearest unit of a type that isn't busy building or already being armed. Idle ones first. */
+  private pickForArming(b: Building, fromId: string): Unit | null {
+    const g = this.game;
+    let best: Unit | null = null;
+    let bestScore = Infinity;
+    for (const u of g.unitsOf(g.human)) {
+      if (u.def.id !== fromId || u.order.type === 'build' || u.order.type === 'arm') continue;
+      const score = b.edgeDistance(u) + (u.order.type === 'idle' ? 0 : 30);
+      if (score < bestScore) {
+        bestScore = score;
+        best = u;
+      }
+    }
+    return best;
   }
 
   private renderCommands() {
@@ -286,6 +341,9 @@ export class Hud {
           )
           .join('')}
         </div>${blocked ? '<div class="desc warn">Not enough room. Build more Huts!</div>' : ''}`;
+    } else if (own && b.def.arms?.length) {
+      const coming = g.unitsOf(g.human).filter((u) => u.order.type === 'arm' && u.order.building === b).length;
+      extra = `<div class="desc">${b.def.description}</div>${coming ? `<div class="desc">${coming} on the way to get armed</div>` : ''}`;
     } else if (own && b.def.trickle) extra = `<div class="desc">Producing ${b.def.trickle.amount} ${ICON[b.def.trickle.type]} every ${b.def.trickle.interval}s</div>`;
     else extra = `<div class="desc">${b.def.description}</div>`;
     this.info = `<div class="title" style="color:${b.owner.color}">${b.def.name}${own ? '' : ' (enemy)'}</div>${hp}${extra}`;
@@ -414,5 +472,7 @@ function describeOrder(u: Unit): string {
       return 'Bringing goods home';
     case 'build':
       return `Building ${o.building.def.name}`;
+    case 'arm':
+      return o.paid ? `Getting armed at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for weapons`;
   }
 }

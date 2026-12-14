@@ -47,7 +47,9 @@ export type Order =
   | { type: 'attack'; target: Entity }
   | { type: 'gather'; node: ResourceNode }
   | { type: 'return'; resume?: ResourceNode; resumeType?: ResourceType; resumeAt?: Point }
-  | { type: 'build'; building: Building };
+  | { type: 'build'; building: Building }
+  /** walk to a building (e.g. Weapon Hut) and get turned into another unit */
+  | { type: 'arm'; building: Building; into: string; paid: boolean };
 
 export class Unit extends Entity {
   readonly kind = 'unit';
