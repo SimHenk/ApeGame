@@ -1,5 +1,5 @@
 import type { Mesh, TransformNode } from '@babylonjs/core';
-import type { BuildingDef, FactionDef, ResourceType, UnitDef } from '../data/types';
+import type { BuildingDef, Cost, FactionDef, ResourceType, UnitDef } from '../data/types';
 import type { MapResourceData, MapResourceKind } from '../world/mapTypes';
 import type { Point } from './Grid';
 import type { UnitRig } from './meshes';
@@ -50,7 +50,7 @@ export type Order =
   | { type: 'return'; resume?: ResourceNode; resumeType?: ResourceType; resumeAt?: Point }
   | { type: 'build'; building: Building }
   /** walk to a building (e.g. Weapon Hut) and get turned into another unit */
-  | { type: 'arm'; building: Building; into: string; paid: boolean };
+  | { type: 'arm'; building: Building; into: string; paid: boolean; cost?: Cost };
 
 export class Unit extends Entity {
   readonly kind = 'unit';
@@ -59,11 +59,20 @@ export class Unit extends Entity {
   pathGoal: Point | null = null;
   repathTimer = 0;
   attackTimer = 0;
+  restockTimer = 0;
   workTimer = 0;
   scanTimer = Math.random() * 0.4;
   stuckTimer = 0;
   lastPos: Point = { x: 0, z: 0 };
   carryType: ResourceType | null = null;
+  /** spears in hand (spear units only) */
+  spears = 0;
+  /** spear units: throw the spear, or keep it and stab */
+  stance: 'throw' | 'melee' = 'throw';
+  /** how the last/current attack looks, for animation */
+  attackStyle: 'throw' | 'stab' | 'punch' = 'stab';
+  /** cooldown of the current attack, for animation */
+  cooldownNow = 1;
   carryAmount = 0;
   facing = 0;
   moving = false;
