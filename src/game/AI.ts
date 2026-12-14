@@ -38,7 +38,8 @@ export class AIController {
     const f = p.faction;
     const units = g.unitsOf(p);
     const buildings = g.buildingsOf(p);
-    const workers = units.filter((u) => !u.def.warrior);
+    const carriers = units.filter((u) => u.def.spearBag);
+    const workers = units.filter((u) => !u.def.warrior && !u.def.spearBag);
     const warriors = units.filter((u) => u.def.warrior);
     // spear throwers without a spear walk to the hut on their own; leave them out of attacks
     const army = warriors.filter((u) => !u.def.maxSpears || u.spears > 0);
@@ -127,13 +128,17 @@ export class AIController {
 
     // --- army: arm spare gatherers at the Weapon Hut, a couple at a time
     const warriorDefs = Object.values(f.units).filter((d) => d.armedFrom === f.worker && d.warrior);
+    const carrierDef = Object.values(f.units).find((d) => d.armedFrom === f.worker && d.spearBag);
     if (lodges.length && warriorDefs.length) {
-      const into = warriorDefs[0];
+      // one Spear Carrier for every 4 warriors, at most 3
+      const wantCarriers = carrierDef ? Math.min(3, Math.floor(warriors.length / 4)) : 0;
+      const carriersComing = workers.filter((u) => u.order.type === 'arm' && u.order.into === carrierDef?.id).length;
+      const into = carrierDef && carriers.length + carriersComing < wantCarriers ? carrierDef : warriorDefs[0];
       const arming = workers.filter((u) => u.order.type === 'arm');
       const minWorkers = g.time < 300 ? 8 : 12;
       const underAttack = !!this.lastThreat && g.time - this.lastThreat.time < 10;
       const spare = workers.length - arming.length - (underAttack ? 4 : minWorkers);
-      let budget = Math.min(spare, 2 - arming.length, targetArmy - warriors.length);
+      let budget = Math.min(spare, 2 - arming.length, into === carrierDef ? 1 : targetArmy - warriors.length);
       // pay later on arrival, so only send as many as we can afford right now
       while (budget > 0 && g.canAfford(p, scaleCost(into.cost, arming.length + 1))) {
         const pick = workers
@@ -162,6 +167,8 @@ export class AIController {
       const target = this.pickTarget(hall);
       if (target) {
         g.orderMove(army, target, true);
+        // carriers tag along behind and hand out spears on the way
+        if (carriers.length) g.orderMove(carriers, target, false);
         this.nextAttackAt = g.time + 100;
         this.waveSize = Math.min(20, this.waveSize + 2);
       }
