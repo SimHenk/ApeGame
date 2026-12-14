@@ -303,9 +303,14 @@ export class Game {
     let d = 0;
     for (const up of u.owner.upgrades) {
       const def = u.owner.faction.upgrades[up];
-      if (def && def.affects.includes(u.def.id)) d += def.damageBonus;
+      if (def?.damageBonus && def.affects?.includes(u.def.id)) d += def.damageBonus;
     }
     return d;
+  }
+
+  /** A unique unit (e.g. the Leader) that is alive or already in a queue. */
+  hasUnique(p: Player, id: string) {
+    return this.units.some((u) => u.alive && u.owner === p && u.def.id === id) || this.buildings.some((b) => b.alive && b.owner === p && b.queue.some((q) => q.id === id));
   }
 
   /** Queue a unit or upgrade. Returns an error message, or null on success. */
@@ -317,11 +322,13 @@ export class Game {
     let time: number;
     if (kind === 'unit') {
       const def = p.faction.units[id];
+      if (def.unique && this.hasUnique(p, id)) return `You already have a ${def.name}`;
       cost = def.cost;
       time = def.trainTime;
     } else {
       const def = p.faction.upgrades[id];
       if (p.upgrades.has(id)) return 'Already researched';
+      if (def.requires && !p.upgrades.has(def.requires)) return `Research ${p.faction.upgrades[def.requires]?.name ?? def.requires} first`;
       if (this.buildings.some((x) => x.owner === p && x.queue.some((q) => q.id === id))) return 'Already researching';
       cost = def.cost;
       time = def.researchTime;
@@ -569,7 +576,9 @@ export class Game {
 
   /** Seconds per resource unit for this unit and resource. */
   gatherTime(u: Unit, type: ResourceType) {
-    return (u.def.gatherTime ?? 1) * GATHER_EFFORT[type];
+    let bonus = 0;
+    for (const up of u.owner.upgrades) bonus += u.owner.faction.upgrades[up]?.gatherBonus?.[type] ?? 0;
+    return ((u.def.gatherTime ?? 1) * GATHER_EFFORT[type]) / (1 + bonus);
   }
 
   /** Food eaten per minute by a player's tribe. */
@@ -787,7 +796,9 @@ export class Game {
           if (u.restockTimer <= 0) {
             u.restockTimer = 3;
             const carrierNear = !!u.def.maxSpears && this.units.some((c) => c.alive && c.owner === u.owner && c.def.spearBag && c.spears > 0 && Math.hypot(c.x - u.x, c.z - u.z) < 15);
-            if (!carrierNear && this.restockCount(u) > 0) this.orderArm([u], u.def.id);
+            // a carrier only walks back once it can fill at least half its bag
+            const minBuy = u.def.spearBag ? Math.ceil(u.def.spearBag / 2) : 1;
+            if (!carrierNear && this.restockCount(u) >= Math.min(minBuy, this.spearCapacity(u) - u.spears)) this.orderArm([u], u.def.id);
           }
         }
         if (u.def.spearBag) this.carrierScan(u, dt, null);
