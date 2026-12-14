@@ -17,8 +17,8 @@ import type { BaseSpot, MapOptions, MapResource, ResourceKind, TerrainKind } fro
 
 const DEFAULT_SIZE = 240;
 
-const AMOUNTS: Record<ResourceKind, number> = { tree: 100, rock: 400, berry: 150, animal: 200 };
-const BLOCK: Record<ResourceKind, number> = { tree: 0.45, rock: 1.1, berry: 0.6, animal: 0 };
+const AMOUNTS: Record<ResourceKind, number> = { tree: 100, rock: 400, berry: 150, animal: 200, iron: 250 };
+const BLOCK: Record<ResourceKind, number> = { tree: 0.45, rock: 1.1, berry: 0.6, animal: 0, iron: 1.1 };
 
 type P = { x: number; z: number };
 
@@ -269,6 +269,11 @@ export function generateMap(options: MapOptions = {}): GameMap {
   scatter('rock', 'boulder', 142 * k, 92 * k, 5 * k, 5, 1.6);
   scatter('rock', 'boulder', 104 * k, 46 * k, 6 * k, 6, 1.6);
   scatter('rock', 'boulder', 212 * k, 100 * k, 5 * k, 5, 1.6);
+  // iron ore at the mountain feet: one big contested vein in the NW, and one
+  // small vein for each side at the same distance from both bases
+  scatter('iron', 'ore', 50 * k, 206 * k, 7 * k, 7, 1.8);
+  scatter('iron', 'ore', 26 * k, 160 * k, 5 * k, 4, 1.8);
+  scatter('iron', 'ore', 212 * k, 72 * k, 5 * k, 4, 1.8);
   // berries and game around the map
   scatter('berry', 'bush', 84 * k, 92 * k, 5 * k, 6, 1.4);
   scatter('berry', 'bush', 38 * k, 132 * k, 5 * k, 5, 1.4);

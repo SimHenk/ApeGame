@@ -13,7 +13,7 @@ interface Command {
   run: () => void;
 }
 
-const ICON: Record<ResourceType, string> = { wood: '🪵', stone: '🪨', food: '🍖' };
+const ICON: Record<ResourceType, string> = { wood: '🪵', stone: '🪨', food: '🍖', iron: '⛓️' };
 
 /** The on-screen panels: resources, minimap, selection info and command buttons. */
 export class Hud {
@@ -107,6 +107,12 @@ export class Hud {
     const cap = this.game.popCap(p);
     this.resEls.pop.textContent = `${used}/${cap}`;
     this.resEls.pop.classList.toggle('warn', used >= cap);
+    // hunger: show how fast the tribe eats, and warn when food is about to run out
+    const eat = Math.round(this.game.foodUpkeepPerMinute(p));
+    const foodBox = this.resEls.food.parentElement!;
+    foodBox.title = `Food. Your tribe eats ${eat} per minute. With no food, everyone starves and gets hurt.`;
+    this.resEls.food.textContent = `${Math.floor(p.resources.food)}${eat ? ` (−${eat}/min)` : ''}`;
+    this.resEls.food.classList.toggle('warn', p.resources.food < eat);
     const t = Math.floor(this.game.time);
     this.resEls.time.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     this.refreshTimer -= dt;

@@ -188,6 +188,7 @@ export class MeshFactory {
       wood: node('load-wood', carry, 0, 0, 0),
       stone: node('load-stone', carry, 0, 0, 0),
       food: node('load-food', carry, 0, 0, 0),
+      iron: node('load-iron', carry, 0, 0, 0),
     };
     for (const dz of [-0.07, 0.07]) {
       const log = this.part(MeshBuilder.CreateCylinder('log', { height: 0.8, diameter: 0.15, tessellation: 6 }, s), loads.wood, '#8b5a2b', new Vector3(0, dz === -0.07 ? 0 : 0.11, dz), 'bark');
@@ -195,6 +196,8 @@ export class MeshFactory {
     }
     const rock = this.part(MeshBuilder.CreateSphere('rock', { diameter: 0.42, segments: 4 }, s), loads.stone, '#9e9a93', new Vector3(0, 0.08, 0), 'stone');
     rock.scaling.set(1.15, 0.8, 1);
+    const ore = this.part(MeshBuilder.CreateSphere('ore', { diameter: 0.4, segments: 4 }, s), loads.iron, '#8e4a1c', new Vector3(0, 0.08, 0), 'stone');
+    ore.scaling.set(1.1, 0.8, 1);
     const bundle = this.part(MeshBuilder.CreateSphere('bundle', { diameter: 0.4, segments: 5 }, s), loads.food, '#6c9a3a', new Vector3(0, 0.06, 0), 'leaf');
     bundle.scaling.y = 0.6;
     for (let i = 0; i < 5; i++) {
@@ -208,7 +211,7 @@ export class MeshFactory {
   }
 
   carryColor(type: ResourceType) {
-    return type === 'wood' ? '#8b5a2b' : type === 'stone' ? '#9a9a9e' : '#c0392b';
+    return type === 'wood' ? '#8b5a2b' : type === 'stone' ? '#9a9a9e' : type === 'iron' ? '#8e4a1c' : '#c0392b';
   }
 
   building(look: BuildingLook, size: number, team: string): TransformNode {

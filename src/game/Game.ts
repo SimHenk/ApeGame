@@ -9,7 +9,7 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import type { BuildingDef, Cost, FactionDef, ResourceType, UnitDef } from '../data/types';
-import { RESOURCE_TYPES } from '../data/types';
+import { GATHER_EFFORT, RESOURCE_TYPES } from '../data/types';
 import type { MapData, MapProvider, MapView } from '../world/mapTypes';
 import { Building, Entity, Order, Player, Projectile, ResourceNode, Unit } from './entities';
 import { Grid, Point } from './Grid';
@@ -512,6 +512,49 @@ export class Game {
     return best;
   }
 
+  /** Seconds per resource unit for this unit and resource. */
+  gatherTime(u: Unit, type: ResourceType) {
+    return (u.def.gatherTime ?? 1) * GATHER_EFFORT[type];
+  }
+
+  /** Food eaten per minute by a player's tribe. */
+  foodUpkeepPerMinute(p: Player) {
+    const up = p.faction.upkeep;
+    if (!up) return 0;
+    return (this.popUsed(p) * up.food * 60) / up.interval;
+  }
+
+  private upkeepTimer = 0;
+  private lastStarveWarning = -999;
+  /** Everyone eats. With no food left, the whole tribe starves and gets hurt. */
+  private updateUpkeep(dt: number) {
+    this.upkeepTimer += dt;
+    for (const p of this.players) {
+      const up = p.faction.upkeep;
+      if (!up || p.defeated) continue;
+      // each player ticks on its own interval, using the shared timer
+      const ticks = Math.floor(this.upkeepTimer / up.interval) - Math.floor((this.upkeepTimer - dt) / up.interval);
+      for (let i = 0; i < ticks; i++) {
+        const need = this.popUsed(p) * up.food;
+        if (p.resources.food >= need) {
+          p.resources.food -= need;
+          continue;
+        }
+        p.resources.food = 0;
+        for (const u of this.units) {
+          if (u.owner !== p || !u.alive) continue;
+          u.hp -= up.starveDamage;
+          u.lastDamagedAt = this.time;
+          if (u.hp <= 0) this.kill(u);
+        }
+        if (p === this.human && this.time - this.lastStarveWarning > 15) {
+          this.lastStarveWarning = this.time;
+          this.message('Your tribe is starving! Gather food or build farms.');
+        }
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- update
   update(dt: number) {
     if (this.over) return;
@@ -520,6 +563,7 @@ export class Game {
     this.separate(dt);
     for (const b of this.buildings) if (b.alive) this.updateBuilding(b, dt);
     this.updateProjectiles(dt);
+    this.updateUpkeep(dt);
     this.flasher.update(dt);
     for (const u of this.units) if (u.alive) this.syncUnitVisual(u, dt);
     for (const b of this.buildings) if (b.alive) this.updateBuildingVisual(b);
@@ -645,7 +689,7 @@ export class Game {
           u.facing = Math.atan2(node.x - u.x, node.z - u.z);
           u.action = 'work';
           u.workTimer += dt;
-          const gt = u.def.gatherTime ?? 1;
+          const gt = this.gatherTime(u, node.type);
           while (u.workTimer >= gt && u.carryAmount < cap && !node.depleted) {
             u.workTimer -= gt;
             this.takeFromNode(node, 1);

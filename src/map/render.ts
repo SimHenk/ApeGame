@@ -299,6 +299,23 @@ function templates(scene: Scene): Record<string, Mesh> {
     r3.position.set(-0.7, 0.15, -0.75);
     t['rock:boulder'] = merge('rock-boulder', [r, r2, r3]);
   }
+  // iron ore: dark rusty boulder with orange-brown streaks
+  {
+    const r = P(blob(1.1, 11), '#5a4c46', 'stone');
+    r.scaling.set(1.05, 0.8, 0.95);
+    r.position.y = 0.4;
+    const parts: Mesh[] = [r];
+    for (let i = 0; i < 5; i++) {
+      const a = i * 1.3;
+      const vein = P(blob(0.28, 12 + i), i % 2 ? '#b5651d' : '#8e4a1c', 'stone');
+      vein.position.set(Math.cos(a) * 0.75, 0.35 + (i % 3) * 0.2, Math.sin(a) * 0.7);
+      parts.push(vein);
+    }
+    const r2 = P(blob(0.5, 18), '#4a3f3a', 'stone');
+    r2.position.set(-0.8, 0.2, 0.55);
+    parts.push(r2);
+    t['iron:ore'] = merge('iron-ore', parts);
+  }
   // berry bush: puffy bush with big shiny berries
   {
     const b = P(blob(0.85, 7), '#3e7a24', 'leaf');
