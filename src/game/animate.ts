@@ -162,7 +162,7 @@ export function animateUnit(u: Unit, dt: number) {
   const t = u.animTime + u.id * 1.37;
   const p: Pose = { legs: [0, 0], legsZ: 0, arms: [-0.05, -0.05], armsZ: [-0.12, 0.12], bodyY: 0, bodyZ: 0, lean: 0, waddle: 0, headX: 0, headY: 0 };
   // spear units that threw their spear walk around empty-handed
-  const hasSpear = !!rig.spear && u.spears > 0;
+  const hasSpear = !!rig.spear && (rig.alwaysArmed || u.spears > 0);
   let tool: 'axe' | 'hammer' | 'spear' | 'none' = rig.spear ? (hasSpear ? 'spear' : 'none') : 'axe';
   let beat = -1; // >= 0: chips fly this frame
   const y = u.root.position.y;
@@ -344,6 +344,7 @@ export function animateUnit(u: Unit, dt: number) {
   rig.hammer.setEnabled(tool === 'hammer');
   rig.spear?.setEnabled(tool === 'spear' && hasSpear);
   rig.backSpears?.setEnabled(hasSpear);
+  for (let i = 0; i < rig.bagSpears.length; i++) rig.bagSpears[i].setEnabled(i < u.spears);
   // the load only shows once they stop working and head home
   const load: ResourceType | null = u.carryAmount > 0 && u.action !== 'work' ? u.carryType : null;
   for (const [type, node] of Object.entries(rig.loads) as [ResourceType, TransformNode][]) node.setEnabled(type === load);

@@ -23,6 +23,10 @@ export interface UnitRig {
   spear: TransformNode | null;
   /** spare spears on the back (spear units only) */
   backSpears: TransformNode | null;
+  /** Spear Carrier: one node per spear in the bag, shown up to u.spears */
+  bagSpears: TransformNode[];
+  /** the weapon never runs out (Leader's club) */
+  alwaysArmed: boolean;
   loads: Record<ResourceType, TransformNode>;
   walkPhase: number;
   workPhase: number;
@@ -89,8 +93,8 @@ export class MeshFactory {
     const hide = '#9a6a3c';
     const hair = '#3b2616';
     const warrior = look === 'spear' || look === 'archer' || look === 'leader';
-    // placeholder until the real model: Leader is a big warrior, Carrier a worker with a bag
-    if (look === 'leader') root.scaling.scaleInPlace(1.3);
+    const leader = look === 'leader';
+    if (leader) root.scaling.scaleInPlace(1.35);
 
     // legs: pivot at the hip, short and stubby with big flat feet
     const legs: TransformNode[] = [];
@@ -133,7 +137,33 @@ export class MeshFactory {
       tuft.rotation.z = (i - 1.5) * 0.35;
       tuft.rotation.x = -0.2;
     }
-    if (warrior) {
+    if (leader) {
+      // chief's headdress: team band, a fan of big feathers with coloured tips, and a bone
+      this.part(MeshBuilder.CreateTorus('band', { diameter: 0.58, thickness: 0.09, tessellation: 12 }, s), head, team, new Vector3(0, 0.4, 0));
+      for (let i = 0; i < 7; i++) {
+        const a = (i - 3) * 0.32;
+        const f = node('plume', head, Math.sin(a) * 0.26, 0.45, -0.06 - Math.cos(a) * 0.08);
+        f.rotation.z = -a * 1.1;
+        f.rotation.x = -0.25;
+        this.part(MeshBuilder.CreateBox('feather', { width: 0.09, height: 0.5, depth: 0.03 }, s), f, '#f3efe2', new Vector3(0, 0.25, 0));
+        this.part(MeshBuilder.CreateBox('feathertip', { width: 0.1, height: 0.14, depth: 0.035 }, s), f, i % 2 ? team : '#e8b23a', new Vector3(0, 0.52, 0));
+      }
+      const bone = this.part(MeshBuilder.CreateCylinder('bone', { height: 0.34, diameter: 0.05, tessellation: 5 }, s), head, '#f2ead8', new Vector3(0, 0.62, 0.1), 'grain');
+      bone.rotation.z = Math.PI / 2;
+      for (const side of [-1, 1]) this.part(MeshBuilder.CreateSphere('knob', { diameter: 0.08, segments: 3 }, s), head, '#f2ead8', new Vector3(0.17 * side, 0.62, 0.1));
+      // big bushy beard
+      const beard = this.part(MeshBuilder.CreateSphere('beard', { diameter: 0.36, segments: 5 }, s), head, hair, new Vector3(0, 0.04, 0.2), 'fur');
+      beard.scaling.set(1.1, 0.9, 0.6);
+      // tooth necklace
+      for (let i = 0; i < 7; i++) {
+        const a = (i - 3) * 0.32;
+        const tooth = this.part(MeshBuilder.CreateCylinder('tooth', { height: 0.1, diameterTop: 0.05, diameterBottom: 0, tessellation: 4 }, s), body, '#f2ead8', new Vector3(Math.sin(a) * 0.27, 1.05 - Math.abs(a) * 0.05, 0.22 + Math.cos(a) * 0.05));
+        tooth.rotation.x = 0.4;
+      }
+      // fur cape over the shoulders
+      const cape = this.part(MeshBuilder.CreateCylinder('cape', { height: 0.55, diameterTop: 0.5, diameterBottom: 0.8, tessellation: 8, arc: 0.6 }, s), body, '#5d4037', new Vector3(0, 0.88, -0.02), 'fur');
+      cape.rotation.y = Math.PI * 0.8;
+    } else if (warrior) {
       this.part(MeshBuilder.CreateTorus('band', { diameter: 0.56, thickness: 0.07, tessellation: 12 }, s), head, team, new Vector3(0, 0.4, 0));
       const feather = this.part(MeshBuilder.CreateBox('feather', { width: 0.04, height: 0.42, depth: 0.12 }, s), head, '#f3efe2', new Vector3(0.22, 0.6, -0.12));
       feather.rotation.z = -0.35;
@@ -171,7 +201,19 @@ export class MeshFactory {
     }
     let spear: TransformNode | null = null;
     let backSpears: TransformNode | null = null;
-    if (warrior) {
+    if (leader) {
+      // a big knobbly club (stored in the spear slot so the spear poses hold it)
+      spear = node('club', tool, 0, 0, 0);
+      const h = this.part(MeshBuilder.CreateCylinder('clubhandle', { height: 0.8, diameterTop: 0.11, diameterBottom: 0.06, tessellation: 6 }, s), spear, '#6a4a33', new Vector3(0, 0, 0.32), 'bark');
+      h.rotation.x = Math.PI / 2;
+      const knob = this.part(MeshBuilder.CreateSphere('clubhead', { diameter: 0.3, segments: 5 }, s), spear, '#7a5534', new Vector3(0, 0, 0.75), 'bark');
+      knob.scaling.set(1, 1, 1.3);
+      for (const [x, y] of [[0.13, 0], [-0.13, 0], [0, 0.13], [0, -0.13]]) {
+        const spike = this.part(MeshBuilder.CreateCylinder('spike', { height: 0.12, diameterTop: 0, diameterBottom: 0.07, tessellation: 4 }, s), spear, '#d8d2c4', new Vector3(x, y, 0.8), 'stone');
+        spike.rotation.z = x ? -Math.sign(x) * Math.PI / 2 : 0;
+        spike.rotation.x = y < 0 ? Math.PI : 0;
+      }
+    } else if (warrior) {
       spear = node('spear', tool, 0, 0, 0);
       const shaft = this.part(MeshBuilder.CreateCylinder('shaft', { height: 1.9, diameter: 0.05, tessellation: 5 }, s), spear, '#7a5534', new Vector3(0, 0, 0.3), 'bark');
       shaft.rotation.x = Math.PI / 2;
@@ -186,13 +228,23 @@ export class MeshFactory {
       }
     }
 
+    const bagSpears: TransformNode[] = [];
     if (look === 'carrier') {
-      // placeholder: a big hide bag full of spears on the back
-      const bag = this.part(MeshBuilder.CreateSphere('bag', { diameter: 0.6, segments: 5 }, s), body, '#7a5232', new Vector3(0, 1.0, -0.32), 'fur');
-      bag.scaling.set(1, 1.2, 0.7);
-      for (let i = 0; i < 5; i++) {
-        const sp = this.part(MeshBuilder.CreateCylinder('bagspear', { height: 1.4, diameter: 0.04, tessellation: 4 }, s), body, '#7a5534', new Vector3(-0.16 + i * 0.08, 1.45, -0.34), 'bark');
-        sp.rotation.x = -0.12;
+      // a big hide bag on the back, with one visible spear per spear in it
+      const bag = this.part(MeshBuilder.CreateCylinder('bag', { height: 0.75, diameterTop: 0.42, diameterBottom: 0.55, tessellation: 8 }, s), body, '#8a5a33', new Vector3(0, 0.98, -0.36), 'fur');
+      bag.rotation.x = -0.12;
+      this.part(MeshBuilder.CreateTorus('bagrim', { diameter: 0.44, thickness: 0.06, tessellation: 10 }, s), body, team, new Vector3(0, 1.34, -0.4));
+      for (const side of [-1, 1]) {
+        const strap = this.part(MeshBuilder.CreateBox('strap', { width: 0.07, height: 0.55, depth: 0.04 }, s), body, '#5d4037', new Vector3(0.17 * side, 0.98, 0.26));
+        strap.rotation.x = -0.2;
+      }
+      for (let i = 0; i < 10; i++) {
+        const n = node('bagspear', body, -0.15 + (i % 5) * 0.075, 1.1, -0.43 + Math.floor(i / 5) * 0.09);
+        n.rotation.x = -0.16 + (i % 3) * 0.05;
+        n.rotation.z = ((i % 5) - 2) * 0.08;
+        this.part(MeshBuilder.CreateCylinder('shaft', { height: 1.3, diameter: 0.04, tessellation: 4 }, s), n, '#7a5534', new Vector3(0, 0.5, 0), 'bark');
+        this.part(MeshBuilder.CreateCylinder('tip', { height: 0.16, diameterTop: 0, diameterBottom: 0.08, tessellation: 4 }, s), n, '#d8d2c4', new Vector3(0, 1.22, 0));
+        bagSpears.push(n);
       }
     }
 
@@ -222,7 +274,7 @@ export class MeshFactory {
     }
     for (const n of Object.values(loads)) n.setEnabled(false);
 
-    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, backSpears, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
+    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, backSpears, bagSpears, alwaysArmed: leader, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
     return { root, body, tool, carry, rig };
   }
 
@@ -288,32 +340,129 @@ export class MeshFactory {
         this.flag(root, team, new Vector3(0, 4.2, 0), 1.8);
         break;
       }
-      // placeholders until the real models
       case 'tower': {
+        // stilted lookout: log legs with cross braces, a stake railing, a ladder and a thatch hat
+        const deckY = 3.6;
+        const inset = half - 0.4;
         for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          const leg = this.part(MeshBuilder.CreateCylinder('stilt', { height: 3.6, diameter: 0.22, tessellation: 6 }, s), root, '#5b3b22', new Vector3(x * (half - 0.4), 1.8, z * (half - 0.4)));
-          leg.rotation.z = -x * 0.06;
-          leg.rotation.x = z * 0.06;
+          const leg = this.part(MeshBuilder.CreateCylinder('stilt', { height: deckY + 1.6, diameterTop: 0.2, diameterBottom: 0.3, tessellation: 6 }, s), root, '#5b3b22', new Vector3(x * inset, (deckY + 1.6) / 2, z * inset));
+          leg.rotation.z = -x * 0.05;
+          leg.rotation.x = z * 0.05;
         }
-        this.part(MeshBuilder.CreateBox('deck', { width: size - 0.2, height: 0.25, depth: size - 0.2 }, s), root, wood, new Vector3(0, 3.6, 0));
-        this.part(MeshBuilder.CreateBox('rail', { width: size - 0.2, height: 0.7, depth: size - 0.2 }, s), root, '#7a5534', new Vector3(0, 4.05, 0)).scaling.set(1, 1, 1);
-        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.3, diameterTop: 0, diameterBottom: size * 1.25, tessellation: 4 }, s), root, thatch, new Vector3(0, 5.3, 0));
-        roof.rotation.y = Math.PI / 4;
-        for (const x of [-0.35, 0.35]) this.part(MeshBuilder.CreateCylinder('pole', { height: 1.2, diameter: 0.08, tessellation: 4 }, s), root, '#5b3b22', new Vector3(x * size * 0.6, 4.6, x * size * 0.6));
-        this.flag(root, team, new Vector3(0, 5.6, 0), 1.2);
+        for (const [x, z, ry] of [[0, -1, 0], [0, 1, 0], [-1, 0, Math.PI / 2], [1, 0, Math.PI / 2]]) {
+          const brace = this.part(MeshBuilder.CreateCylinder('brace', { height: inset * 2.6, diameter: 0.1, tessellation: 5 }, s), root, '#6a4a33', new Vector3(x * inset, 1.7, z * inset));
+          brace.rotation.y = ry;
+          brace.rotation.z = 0.95;
+        }
+        this.part(MeshBuilder.CreateBox('deck', { width: size - 0.1, height: 0.22, depth: size - 0.1 }, s), root, wood, new Vector3(0, deckY, 0));
+        const n = 7;
+        for (let i = 0; i < n; i++) {
+          const f = -inset + (i / (n - 1)) * inset * 2;
+          for (const [x, z] of [[f, -inset - 0.05], [f, inset + 0.05], [-inset - 0.05, f], [inset + 0.05, f]]) {
+            const stake = this.part(MeshBuilder.CreateCylinder('stake', { height: 0.8 + (i % 2) * 0.12, diameterTop: 0.02, diameterBottom: 0.12, tessellation: 4 }, s), root, '#7a5534', new Vector3(x, deckY + 0.45, z));
+            stake.rotation.y = i;
+          }
+        }
+        // ladder on the front
+        for (const side of [-1, 1]) {
+          const rail = this.part(MeshBuilder.CreateCylinder('ladder', { height: deckY + 0.3, diameter: 0.08, tessellation: 4 }, s), root, '#8b5e34', new Vector3(side * 0.3, deckY / 2, -half - 0.35));
+          rail.rotation.x = -0.18;
+        }
+        for (let i = 0; i < 6; i++) {
+          const y = 0.4 + i * 0.58;
+          const rung = this.part(MeshBuilder.CreateCylinder('rung', { height: 0.66, diameter: 0.06, tessellation: 4 }, s), root, '#8b5e34', new Vector3(0, y, -half - 0.35 - (deckY / 2 - y) * 0.18));
+          rung.rotation.z = Math.PI / 2;
+        }
+        for (const [x, z] of [[-1, -1], [1, 1]]) this.part(MeshBuilder.CreateCylinder('roofpole', { height: 1.6, diameter: 0.1, tessellation: 4 }, s), root, '#5b3b22', new Vector3(x * inset, deckY + 0.9, z * inset));
+        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.4, diameterTop: 0.1, diameterBottom: size * 1.45, tessellation: 6 }, s), root, thatch, new Vector3(0, deckY + 2.2, 0));
+        roof.rotation.y = 0.3;
+        // stone pile on the deck (shown while stones are loaded)
+        const pile = new TransformNode('stonepile', s);
+        pile.parent = root;
+        for (let i = 0; i < 5; i++) this.part(MeshBuilder.CreateSphere('pilestone', { diameter: 0.3, segments: 3 }, s), pile, '#9e9a93', new Vector3(0.55 + (i % 3) * 0.2 - 0.2, deckY + 0.25 + Math.floor(i / 3) * 0.18, 0.55 - (i % 2) * 0.2), 'stone');
+        // a little lookout figure (shown while someone sits inside)
+        const guard = new TransformNode('guard', s);
+        guard.parent = root;
+        guard.position.set(-0.35, deckY + 0.1, -0.3);
+        const gb = this.part(MeshBuilder.CreateSphere('guardbody', { diameter: 0.62, segments: 5 }, s), guard, '#d4a072', new Vector3(0, 0.55, 0), 'grain');
+        gb.scaling.y = 1.1;
+        this.part(MeshBuilder.CreateSphere('guardhead', { diameter: 0.58, segments: 5 }, s), guard, '#d4a072', new Vector3(0, 1.12, 0), 'grain');
+        this.part(MeshBuilder.CreateSphere('guardhair', { diameter: 0.6, segments: 4, slice: 0.5 }, s), guard, '#3b2616', new Vector3(0, 1.17, -0.02), 'fur');
+        this.part(MeshBuilder.CreateTorus('guardband', { diameter: 0.54, thickness: 0.07, tessellation: 10 }, s), guard, team, new Vector3(0, 1.25, 0));
+        for (const side of [-1, 1]) {
+          this.part(MeshBuilder.CreateSphere('guardeye', { diameter: 0.15, segments: 4 }, s), guard, '#fbfbf3', new Vector3(0.1 * side, 1.15, -0.24));
+          this.part(MeshBuilder.CreateSphere('guardpupil', { diameter: 0.07, segments: 3 }, s), guard, '#141414', new Vector3(0.09 * side, 1.14, -0.31));
+        }
+        const gs = this.part(MeshBuilder.CreateCylinder('guardspear', { height: 2, diameter: 0.05, tessellation: 4 }, s), guard, '#7a5534', new Vector3(0.38, 1.0, -0.1), 'bark');
+        gs.rotation.x = 0.15;
+        guard.setEnabled(false);
+        this.flag(root, team, new Vector3(0, deckY + 2.9, 0), 1.2);
+        root.metadata = { guard, pile };
         break;
       }
-      case 'workshop':
-      case 'storage': {
-        this.part(MeshBuilder.CreateBox('wall', { width: size - 1, height: 1.8, depth: size - 1 }, s), root, look === 'storage' ? '#7a5534' : wood, new Vector3(0, 0.9, 0));
-        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.6, diameterTop: 0, diameterBottom: (size - 0.4) * 1.414, tessellation: 4 }, s), root, thatch, new Vector3(0, 2.6, 0));
-        roof.rotation.y = Math.PI / 4;
-        if (look === 'workshop') {
-          this.part(MeshBuilder.CreateBox('anvil', { width: 0.9, height: 0.6, depth: 0.6 }, s), root, stone, new Vector3(half - 0.3, 0.3, -half + 0.3));
-        } else {
-          for (let i = 0; i < 3; i++) this.part(MeshBuilder.CreateCylinder('log', { height: 1.4, diameter: 0.35, tessellation: 6 }, s), root, '#8b5a2b', new Vector3(-half + 0.5, 0.2 + i * 0.32, -0.6 + (i % 2) * 0.3)).rotation.x = Math.PI / 2;
+      case 'workshop': {
+        // Tool Maker: open lean-to with a workbench, a stone anvil, tools on the posts and a little fire
+        const w = size - 0.6;
+        for (const [x, z, h] of [[-1, -1, 2.0], [1, -1, 2.0], [-1, 1, 2.8], [1, 1, 2.8]]) this.part(MeshBuilder.CreateCylinder('post', { height: h, diameter: 0.24, tessellation: 6 }, s), root, '#5b3b22', new Vector3(x * w / 2, h / 2, z * w / 2));
+        const roof = this.part(MeshBuilder.CreateBox('roof', { width: w + 0.8, height: 0.25, depth: w + 1.0 }, s), root, thatch, new Vector3(0, 2.5, 0));
+        roof.rotation.x = -0.2;
+        // back wall of horizontal logs
+        for (let i = 0; i < 5; i++) {
+          const log = this.part(MeshBuilder.CreateCylinder('log', { height: w, diameter: 0.32, tessellation: 6 }, s), root, i % 2 ? wood : '#7a5534', new Vector3(0, 0.18 + i * 0.3, w / 2));
+          log.rotation.z = Math.PI / 2;
         }
-        this.flag(root, team, new Vector3(half - 0.6, 2.2, half - 0.6), 1.2);
+        this.part(MeshBuilder.CreateBox('bench', { width: 1.8, height: 0.15, depth: 0.7 }, s), root, wood, new Vector3(-0.4, 0.75, 0.6));
+        for (const x of [-1.15, 0.35]) this.part(MeshBuilder.CreateBox('benchleg', { width: 0.12, height: 0.7, depth: 0.5 }, s), root, '#5b3b22', new Vector3(x, 0.35, 0.6));
+        // tools laid out on the bench
+        for (let i = 0; i < 3; i++) {
+          const h = this.part(MeshBuilder.CreateCylinder('toolhandle', { height: 0.5, diameter: 0.05, tessellation: 4 }, s), root, '#7a5534', new Vector3(-1 + i * 0.45, 0.86, 0.55));
+          h.rotation.x = Math.PI / 2;
+          this.part(MeshBuilder.CreateBox('toolhead', { width: 0.18, height: 0.08, depth: 0.12 }, s), root, i === 1 ? '#8e4a1c' : '#8f8b85', new Vector3(-1 + i * 0.45, 0.88, 0.82));
+        }
+        // stone anvil out front and a pile of flint
+        const anvil = this.part(MeshBuilder.CreateCylinder('anvil', { height: 0.6, diameterTop: 0.7, diameterBottom: 0.95, tessellation: 7 }, s), root, stone, new Vector3(half - 0.9, 0.3, -half + 0.9));
+        anvil.rotation.y = 0.4;
+        for (let i = 0; i < 4; i++) this.part(MeshBuilder.CreateSphere('flint', { diameter: 0.22, segments: 3 }, s), root, '#6b635b', new Vector3(half - 1.7 + i * 0.15, 0.1, -half + 0.5 + (i % 2) * 0.2));
+        // fire pit
+        this.part(MeshBuilder.CreateCylinder('pit', { height: 0.18, diameter: 0.8, tessellation: 7 }, s), root, stone, new Vector3(-half + 0.8, 0.09, -half + 0.8));
+        const fire = MeshBuilder.CreateCylinder('fire', { height: 0.5, diameterTop: 0, diameterBottom: 0.45, tessellation: 5 }, s);
+        fire.parent = root;
+        fire.material = this.mat('#ff9a2e', true);
+        fire.position.set(-half + 0.8, 0.4, -half + 0.8);
+        this.flag(root, team, new Vector3(half - 0.4, 2.6, half - 0.4), 1.2);
+        break;
+      }
+      case 'storage': {
+        // storehouse on stumps: log walls, a big thatch roof, baskets, barrels and stacked goods outside
+        const w = size - 1.0;
+        for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1]]) this.part(MeshBuilder.CreateCylinder('stump', { height: 0.5, diameter: 0.35, tessellation: 6 }, s), root, '#5b3b22', new Vector3(x * w / 2.2, 0.25, z * w / 2.2));
+        this.part(MeshBuilder.CreateBox('floor', { width: w + 0.2, height: 0.18, depth: w + 0.2 }, s), root, wood, new Vector3(0, 0.55, 0));
+        for (let i = 0; i < 5; i++) {
+          for (const [z, ry] of [[-w / 2, 0], [w / 2, 0]]) {
+            const log = this.part(MeshBuilder.CreateCylinder('log', { height: w + 0.3, diameter: 0.3, tessellation: 6 }, s), root, i % 2 ? wood : '#7a5534', new Vector3(0, 0.78 + i * 0.28, z));
+            log.rotation.z = Math.PI / 2;
+            log.rotation.y = ry;
+          }
+          for (const x of [-w / 2, w / 2]) {
+            const log = this.part(MeshBuilder.CreateCylinder('log', { height: w + 0.3, diameter: 0.3, tessellation: 6 }, s), root, i % 2 ? '#7a5534' : wood, new Vector3(x, 0.92 + i * 0.28, 0));
+            log.rotation.x = Math.PI / 2;
+          }
+        }
+        this.part(MeshBuilder.CreateBox('door', { width: 0.9, height: 1.1, depth: 0.12 }, s), root, '#3d2814', new Vector3(0, 1.2, -w / 2 - 0.18));
+        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: w + 1.0, diameter: w * 1.15, tessellation: 3 }, s), root, thatch, new Vector3(0, 2.75, 0));
+        roof.rotation.z = Math.PI / 2;
+        roof.rotation.y = Math.PI / 2;
+        // goods outside: a basket of berries, a barrel, a log stack and a rock pile
+        this.part(MeshBuilder.CreateCylinder('basket', { height: 0.45, diameterTop: 0.7, diameterBottom: 0.5, tessellation: 8 }, s), root, '#c9a256', new Vector3(-half + 0.45, 0.22, -half + 0.4));
+        for (let i = 0; i < 4; i++) this.part(MeshBuilder.CreateSphere('berry', { diameter: 0.2, segments: 3 }, s), root, i % 2 ? '#d81b60' : '#8e24aa', new Vector3(-half + 0.35 + (i % 2) * 0.2, 0.48, -half + 0.3 + Math.floor(i / 2) * 0.2));
+        this.part(MeshBuilder.CreateCylinder('barrel', { height: 0.7, diameter: 0.55, tessellation: 8 }, s), root, '#7a5534', new Vector3(half - 0.4, 0.35, -half + 0.4));
+        for (let i = 0; i < 3; i++) {
+          const log = this.part(MeshBuilder.CreateCylinder('stacklog', { height: 1.3, diameter: 0.3, tessellation: 6 }, s), root, '#8b5a2b', new Vector3(half - 0.35, 0.15 + (i === 2 ? 0.26 : 0), -0.2 + (i % 2) * 0.32 + (i === 2 ? -0.16 : 0)));
+          log.rotation.z = Math.PI / 2;
+          log.rotation.y = Math.PI / 2;
+        }
+        for (let i = 0; i < 4; i++) this.part(MeshBuilder.CreateSphere('pilestone', { diameter: 0.35, segments: 3 }, s), root, '#9e9a93', new Vector3(-half + 0.4 + (i % 2) * 0.3, 0.15 + Math.floor(i / 3) * 0.2, half - 0.5 + Math.floor(i / 2) * 0.25), 'stone');
+        this.flag(root, team, new Vector3(half - 0.3, 2.4, half - 0.3), 1.4);
         break;
       }
     }
@@ -360,6 +509,31 @@ export class MeshFactory {
     };
     set(1);
     return { root, fg, set };
+  }
+
+  /** A thrown spear, pointing along +z (projectiles lookAt their target). */
+  spear(): Mesh {
+    const s = this.scene;
+    const shaft = MeshBuilder.CreateCylinder('pspear', { height: 1.6, diameter: 0.06, tessellation: 5 }, s);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.material = this.mat('#7a5534', false, 'bark');
+    const tip = MeshBuilder.CreateCylinder('ptip', { height: 0.25, diameterTop: 0, diameterBottom: 0.13, tessellation: 4 }, s);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 0.9;
+    tip.material = this.mat('#d8d2c4', false, 'stone');
+    const m = Mesh.MergeMeshes([shaft, tip], true, true, undefined, false, true)!;
+    m.name = 'thrownSpear';
+    m.isPickable = false;
+    return m;
+  }
+
+  /** A thrown stone (from towers). */
+  stone(): Mesh {
+    const m = MeshBuilder.CreateSphere('pstone', { diameter: 0.42, segments: 4 }, this.scene);
+    m.scaling.set(1.15, 0.85, 1);
+    m.material = this.mat('#9e9a93', false, 'stone');
+    m.isPickable = false;
+    return m;
   }
 
   arrow(): Mesh {
