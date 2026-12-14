@@ -275,6 +275,8 @@ export class Controls {
     const units = this.selectedUnits();
     if (units.length) {
       const kind = this.game.smartCommand(units, pick.point, pick.entity, pick.node);
+      if (pick.node) this.game.flasher.flashNode(pick.node);
+      else if (pick.entity) this.game.flasher.flashEntity(pick.entity);
       this.marker(pick.point, kind === 'attack' ? '#ff5544' : kind === 'gather' || kind === 'build' ? '#ffd24a' : '#7dff7d');
       return;
     }
@@ -282,6 +284,7 @@ export class Controls {
     if (b instanceof Building && b.owner === this.game.human && b.def.trains?.length) {
       b.rally = pick.point;
       b.rallyNode = pick.node;
+      if (pick.node) this.game.flasher.flashNode(pick.node);
       this.marker(pick.point, '#7dd3ff');
       this.game.message('Rally point set');
     }

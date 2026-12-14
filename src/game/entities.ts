@@ -45,7 +45,7 @@ export type Order =
   | { type: 'idle' }
   | { type: 'move'; x: number; z: number; attackMove: boolean }
   | { type: 'attack'; target: Entity }
-  | { type: 'gather'; node: ResourceNode }
+  | { type: 'gather'; node: ResourceNode; approach?: Point | null; misses?: number }
   | { type: 'return'; resume?: ResourceNode; resumeType?: ResourceType; resumeAt?: Point }
   | { type: 'build'; building: Building };
 
