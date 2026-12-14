@@ -45,6 +45,6 @@ export type TerrainKind = 'deepWater' | 'shallowWater' | 'sand' | 'grass' | 'jun
 
 export interface MapOptions {
   seed?: number;
-  /** Map width and depth in world units. Default 160. */
+  /** Map width and depth in world units. Default 240. */
   size?: number;
 }

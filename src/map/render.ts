@@ -11,7 +11,8 @@ import {
 } from '@babylonjs/core';
 import type { GameMap } from './GameMap';
 import { WATER_LEVEL } from './GameMap';
-import { mulberry32 } from './noise';
+import { fbm, smoothstep } from './noise';
+import { getTexture, type TextureKind } from '../style/textures';
 import type { MapResource } from './types';
 
 /** Meshes created for a map. Dispose with `view.dispose()`. */
@@ -62,62 +63,63 @@ export function createMapMeshes(scene: Scene, map: GameMap): MapView {
 function groundColor(map: GameMap, x: number, z: number, jitter: number): Color3 {
   const h = map.heightAt(x, z);
   const slope = Math.max(
-    Math.abs(map.heightAt(x + 0.7, z) - map.heightAt(x - 0.7, z)),
-    Math.abs(map.heightAt(x, z + 0.7) - map.heightAt(x, z - 0.7)),
-  ) / 1.4;
+    Math.abs(map.heightAt(x + 1, z) - map.heightAt(x - 1, z)),
+    Math.abs(map.heightAt(x, z + 1) - map.heightAt(x, z - 1)),
+  ) / 2;
   let c: Color3;
   if (h < -0.8) c = PALETTE.riverBed;
   else if (h < 0.15) c = PALETTE.deepSand;
   else if (h < 1.0) c = PALETTE.sand;
   else if (h < 1.5) c = Color3.Lerp(PALETTE.sand, PALETTE.grass, (h - 1.0) / 0.5);
-  else c = map.isForest(x, z) ? PALETTE.jungle : jitter > 0.5 ? PALETTE.grass : PALETTE.grassDark;
+  else {
+    const grass = Color3.Lerp(PALETTE.grassDark, PALETTE.grass, jitter);
+    c = map.isForest(x, z) ? Color3.Lerp(PALETTE.jungle, grass, 0.25) : grass;
+  }
   for (const b of map.baseSpots) {
     const d = Math.hypot(x - b.x, z - b.z);
     if (d < b.radius - 2) c = Color3.Lerp(PALETTE.base, c, Math.max(0, (d - (b.radius - 8)) / 6));
   }
-  if (h > 9 || slope > 0.9) c = Color3.Lerp(c, jitter > 0.5 ? PALETTE.rock : PALETTE.rockDark, Math.min(1, Math.max((h - 9) / 2, (slope - 0.9) * 2)));
+  if (h > 9 || slope > 0.9) c = Color3.Lerp(c, Color3.Lerp(PALETTE.rockDark, PALETTE.rock, jitter), Math.min(1, Math.max((h - 9) / 2, (slope - 0.9) * 2)));
   if (h > 18) c = Color3.Lerp(c, PALETTE.snow, Math.min(1, (h - 18) / 1.5));
-  const j = 0.94 + jitter * 0.12;
-  return new Color3(c.r * j, c.g * j, c.b * j);
+  return c;
 }
 
+/** Ground: a smooth-shaded 2 m grid with soft colour patches and a tiling detail texture. */
 function buildGround(scene: Scene, map: GameMap): Mesh {
   const S = map.size;
   const V = S + 1;
-  const rand = mulberry32(map.seed + 17);
-  // Flat-shaded low-poly: every triangle gets its own vertices and one colour.
+  const STEP = 2;
+  const xs: number[] = [];
+  for (let x = 0; x < S; x += STEP) xs.push(x);
+  xs.push(S);
+  const n = xs.length;
   const positions: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
-  const P = (x: number, z: number) => [x, map.heights[z * V + x], z] as const;
-  let vi = 0;
-  const tri = (a: readonly number[], b: readonly number[], c: readonly number[]) => {
-    const cx = (a[0] + b[0] + c[0]) / 3;
-    const cz = (a[2] + b[2] + c[2]) / 3;
-    const col = groundColor(map, cx, cz, rand());
-    for (const p of [a, b, c]) {
-      positions.push(p[0], p[1], p[2]);
-      colors.push(col.r, col.g, col.b, 1);
+  for (const z of xs)
+    for (const x of xs) {
+      positions.push(x, map.heights[z * V + x], z);
+      const patch = fbm(x / 9, z / 9, map.seed + 77);
+      const c = groundColor(map, x, z, smoothstep(0.3, 0.7, patch));
+      const j = 0.95 + 0.1 * fbm(x / 3, z / 3, map.seed + 78);
+      colors.push(c.r * j, c.g * j, c.b * j, 1);
+      uvs.push(x / 7, z / 7);
     }
-    indices.push(vi, vi + 1, vi + 2);
-    vi += 3;
-  };
-  for (let z = 0; z < S; z++)
-    for (let x = 0; x < S; x++) {
-      const a = P(x, z), b = P(x + 1, z), c = P(x, z + 1), d = P(x + 1, z + 1);
-      // alternate the diagonal for a less regular look; winding chosen so faces point up
-      if ((x + z) % 2 === 0) {
-        tri(a, b, c);
-        tri(b, d, c);
-      } else {
-        tri(a, d, c);
-        tri(a, b, d);
-      }
+  for (let iz = 0; iz < n - 1; iz++)
+    for (let ix = 0; ix < n - 1; ix++) {
+      const a = iz * n + ix;
+      const b = a + 1;
+      const c = a + n;
+      const d = c + 1;
+      if ((ix + iz) % 2 === 0) indices.push(a, b, c, b, d, c);
+      else indices.push(a, d, c, a, b, d);
     }
   const vd = new VertexData();
   vd.positions = positions;
   vd.indices = indices;
   vd.colors = colors;
+  vd.uvs = uvs;
   const normals: number[] = [];
   VertexData.ComputeNormals(positions, indices, normals);
   vd.normals = normals;
@@ -125,6 +127,7 @@ function buildGround(scene: Scene, map: GameMap): Mesh {
   vd.applyToMesh(mesh);
   const mat = new StandardMaterial('map-ground-mat', scene);
   mat.diffuseColor = Color3.White();
+  mat.diffuseTexture = getTexture(scene, 'ground');
   mat.specularColor = Color3.Black();
   mesh.material = mat;
   mesh.isPickable = true;
@@ -149,7 +152,23 @@ function buildWater(scene: Scene, map: GameMap): Mesh {
 
 // ---------------------------------------------------------------- resources
 
-function paint(mesh: Mesh, color: Color3): Mesh {
+const texMats = new WeakMap<Scene, Map<TextureKind, StandardMaterial>>();
+function texMat(scene: Scene, kind: TextureKind): StandardMaterial {
+  let m = texMats.get(scene);
+  if (!m) texMats.set(scene, (m = new Map()));
+  let mat = m.get(kind);
+  if (!mat) {
+    mat = new StandardMaterial('res-' + kind, scene);
+    mat.diffuseColor = Color3.White();
+    mat.diffuseTexture = getTexture(scene, kind);
+    mat.specularColor = new Color3(0.04, 0.04, 0.04);
+    m.set(kind, mat);
+  }
+  return mat;
+}
+
+/** Give a template part one colour (vertex colours) and a texture. */
+function paint(mesh: Mesh, color: Color3, tex: TextureKind, scene: Scene): Mesh {
   const n = mesh.getTotalVertices();
   const cols = new Array(n * 4);
   for (let i = 0; i < n; i++) {
@@ -159,110 +178,177 @@ function paint(mesh: Mesh, color: Color3): Mesh {
     cols[i * 4 + 3] = 1;
   }
   mesh.setVerticesData('color', cols);
+  mesh.material = texMat(scene, tex);
   return mesh;
 }
 
-function merge(name: string, parts: Mesh[], scene: Scene): Mesh {
-  const m = Mesh.MergeMeshes(parts, true, true)!;
+function merge(name: string, parts: Mesh[]): Mesh {
+  // multiMaterial keeps each part's textured material (bark, leaves, stone...)
+  const m = Mesh.MergeMeshes(parts, true, true, undefined, false, true)!;
   m.name = name;
-  m.convertToFlatShadedMesh();
-  const mat = new StandardMaterial(name + '-mat', scene);
-  mat.diffuseColor = Color3.White();
-  mat.specularColor = Color3.Black();
-  m.material = mat;
   m.isPickable = false;
   return m;
 }
 
+/** Wobble the vertices of a sphere-ish mesh a little so it looks hand-made, not perfect. */
+function lumpy(mesh: Mesh, amount: number, seed: number): Mesh {
+  const pos = mesh.getVerticesData('position')!;
+  const rand = (i: number) => {
+    const v = Math.sin(i * 12.9898 + seed * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  // move vertices that share a position by the same amount, so no cracks open
+  const key = (i: number) => `${pos[i].toFixed(3)},${pos[i + 1].toFixed(3)},${pos[i + 2].toFixed(3)}`;
+  const offs = new Map<string, number>();
+  for (let i = 0; i < pos.length; i += 3) {
+    const kk = key(i);
+    if (!offs.has(kk)) offs.set(kk, 1 + (rand(offs.size) - 0.5) * amount);
+    const f = offs.get(kk)!;
+    pos[i] *= f;
+    pos[i + 1] *= f;
+    pos[i + 2] *= f;
+  }
+  mesh.updateVerticesData('position', pos);
+  const normals: number[] = [];
+  VertexData.ComputeNormals(pos, mesh.getIndices()!, normals);
+  // smooth: vertices at the same spot share one averaged normal
+  const sum = new Map<string, [number, number, number]>();
+  for (let i = 0; i < pos.length; i += 3) {
+    const kk = key(i);
+    const acc = sum.get(kk) ?? [0, 0, 0];
+    acc[0] += normals[i];
+    acc[1] += normals[i + 1];
+    acc[2] += normals[i + 2];
+    sum.set(kk, acc);
+  }
+  for (let i = 0; i < pos.length; i += 3) {
+    const [x, y, z] = sum.get(key(i))!;
+    const l = Math.hypot(x, y, z) || 1;
+    normals[i] = x / l;
+    normals[i + 1] = y / l;
+    normals[i + 2] = z / l;
+  }
+  mesh.updateVerticesData('normal', normals);
+  return mesh;
+}
+
 function templates(scene: Scene): Record<string, Mesh> {
   const t: Record<string, Mesh> = {};
-  const opts = { updatable: false };
+  const P = (m: Mesh, hex: string, tex: TextureKind) => paint(m, C(hex), tex, scene);
+  const blob = (r: number, seed: number) =>
+    lumpy(MeshBuilder.CreateIcoSphere('b', { radius: r, subdivisions: 2, flat: false, updatable: true }, scene), 0.22, seed);
 
-  // jungle tree: trunk + two leafy blobs
+  // jungle tree: chunky curved trunk with round, puffy leaf blobs
   {
-    const trunk = paint(MeshBuilder.CreateCylinder('t', { height: 3.2, diameterTop: 0.25, diameterBottom: 0.45, tessellation: 6, ...opts }, scene), C('#6b4a2b'));
+    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 3.2, diameterTop: 0.32, diameterBottom: 0.6, tessellation: 7 }, scene), '#7a5634', 'bark');
     trunk.position.y = 1.6;
-    const l1 = paint(MeshBuilder.CreateIcoSphere('l', { radius: 1.5, subdivisions: 1 }, scene), C('#2e7d32'));
-    l1.position.y = 3.4;
-    l1.scaling.y = 0.75;
-    const l2 = paint(MeshBuilder.CreateIcoSphere('l', { radius: 1.05, subdivisions: 1 }, scene), C('#43a047'));
-    l2.position.set(0.5, 4.3, 0.2);
-    l2.scaling.y = 0.8;
-    t['tree:jungle'] = merge('tree-jungle', [trunk, l1, l2], scene);
+    trunk.rotation.z = 0.06;
+    const l1 = P(blob(1.55, 1), '#3f8f3a', 'leaf');
+    l1.position.set(0, 3.6, 0);
+    l1.scaling.y = 0.8;
+    const l2 = P(blob(1.05, 2), '#57a845', 'leaf');
+    l2.position.set(0.6, 4.55, 0.25);
+    const l3 = P(blob(0.85, 3), '#4b9b3f', 'leaf');
+    l3.position.set(-0.75, 4.2, -0.35);
+    t['tree:jungle'] = merge('tree-jungle', [trunk, l1, l2, l3]);
   }
-  // fern / bush tree: low and wide
+  // fern / bush tree: low, wide, three stacked cones
   {
-    const trunk = paint(MeshBuilder.CreateCylinder('t', { height: 1.2, diameter: 0.3, tessellation: 5 }, scene), C('#5d4037'));
+    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 1.2, diameter: 0.34, tessellation: 6 }, scene), '#6a4a33', 'bark');
     trunk.position.y = 0.6;
-    const l = paint(MeshBuilder.CreateCylinder('f', { height: 1.4, diameterTop: 0, diameterBottom: 3.0, tessellation: 7 }, scene), C('#388e3c'));
-    l.position.y = 1.7;
-    const l2 = paint(MeshBuilder.CreateCylinder('f', { height: 1.2, diameterTop: 0, diameterBottom: 2.2, tessellation: 7 }, scene), C('#4caf50'));
-    l2.position.y = 2.5;
-    t['tree:fern'] = merge('tree-fern', [trunk, l, l2], scene);
+    const parts = [trunk];
+    [[3.0, 1.5, 1.6, '#3f8f3a'], [2.3, 1.3, 2.35, '#4ea544'], [1.5, 1.1, 3.0, '#5cb24f']].forEach(([d, h, y, c]) => {
+      const l = P(MeshBuilder.CreateCylinder('f', { height: h as number, diameterTop: 0.1, diameterBottom: d as number, tessellation: 8 }, scene), c as string, 'leaf');
+      l.position.y = y as number;
+      parts.push(l);
+    });
+    t['tree:fern'] = merge('tree-fern', parts);
   }
-  // palm: leaning trunk + flat fronds
+  // palm: bendy trunk + drooping fronds + coconuts
   {
-    const trunk = paint(MeshBuilder.CreateCylinder('t', { height: 4.5, diameterTop: 0.2, diameterBottom: 0.35, tessellation: 5 }, scene), C('#8d6e4a'));
-    trunk.position.set(0.35, 2.2, 0);
-    trunk.rotation.z = -0.15;
-    const parts: Mesh[] = [trunk];
-    for (let i = 0; i < 6; i++) {
-      const f = paint(MeshBuilder.CreateBox('f', { width: 2.2, height: 0.08, depth: 0.5 }, scene), C(i % 2 ? '#558b2f' : '#689f38'));
-      const a = (i / 6) * Math.PI * 2;
-      f.position.set(0.7 + Math.cos(a) * 1.0, 4.35, Math.sin(a) * 1.0);
+    const parts: Mesh[] = [];
+    for (let i = 0; i < 4; i++) {
+      const seg = P(MeshBuilder.CreateCylinder('t', { height: 1.25, diameterTop: 0.26 - i * 0.02, diameterBottom: 0.36 - i * 0.03, tessellation: 6 }, scene), i % 2 ? '#9a7a52' : '#8d6e4a', 'bark');
+      seg.position.set(0.12 * i * i * 0.5, 0.6 + i * 1.12, 0);
+      seg.rotation.z = -0.12 * i;
+      parts.push(seg);
+    }
+    for (let i = 0; i < 7; i++) {
+      const f = P(MeshBuilder.CreateBox('f', { width: 2.3, height: 0.06, depth: 0.55 }, scene), i % 2 ? '#5b9a32' : '#71b03f', 'leaf');
+      const a = (i / 7) * Math.PI * 2;
+      f.position.set(0.9 + Math.cos(a) * 1.0, 4.4, Math.sin(a) * 1.0);
       f.rotation.y = -a;
-      f.rotation.z = -0.35;
+      f.rotation.z = -0.45;
       parts.push(f);
     }
-    t['tree:palm'] = merge('tree-palm', parts, scene);
+    for (let i = 0; i < 3; i++) {
+      const nut = P(MeshBuilder.CreateSphere('c', { diameter: 0.3, segments: 2 }, scene), '#6b4a2b', 'grain');
+      nut.position.set(0.85 + Math.cos(i * 2.1) * 0.25, 4.15, Math.sin(i * 2.1) * 0.25);
+      parts.push(nut);
+    }
+    t['tree:palm'] = merge('tree-palm', parts);
   }
-  // boulder
+  // boulder: round lumpy stones
   {
-    const r = paint(MeshBuilder.CreateIcoSphere('r', { radius: 1.2, subdivisions: 1 }, scene), C('#9e9e9e'));
-    r.scaling.set(1.1, 0.75, 0.9);
+    const r = P(blob(1.2, 4), '#9c9a94', 'stone');
+    r.scaling.set(1.1, 0.72, 0.95);
     r.position.y = 0.4;
-    const r2 = paint(MeshBuilder.CreateIcoSphere('r', { radius: 0.6, subdivisions: 1 }, scene), C('#bdbdbd'));
-    r2.position.set(0.8, 0.25, 0.5);
-    t['rock:boulder'] = merge('rock-boulder', [r, r2], scene);
+    const r2 = P(blob(0.62, 5), '#b4b0a8', 'stone');
+    r2.position.set(0.85, 0.25, 0.5);
+    const r3 = P(blob(0.4, 6), '#8b8780', 'stone');
+    r3.position.set(-0.7, 0.15, -0.75);
+    t['rock:boulder'] = merge('rock-boulder', [r, r2, r3]);
   }
-  // berry bush
+  // berry bush: puffy bush with big shiny berries
   {
-    const b = paint(MeshBuilder.CreateIcoSphere('b', { radius: 0.8, subdivisions: 1 }, scene), C('#33691e'));
-    b.position.y = 0.55;
-    b.scaling.y = 0.8;
-    const parts: Mesh[] = [b];
-    for (let i = 0; i < 7; i++) {
+    const b = P(blob(0.85, 7), '#3e7a24', 'leaf');
+    b.position.y = 0.6;
+    b.scaling.y = 0.82;
+    const b2 = P(blob(0.55, 8), '#4b8d2c', 'leaf');
+    b2.position.set(0.45, 0.45, 0.35);
+    const parts: Mesh[] = [b, b2];
+    for (let i = 0; i < 8; i++) {
       const a = i * 2.4;
-      const berry = paint(MeshBuilder.CreateIcoSphere('be', { radius: 0.13, subdivisions: 1 }, scene), C(i % 3 ? '#d81b60' : '#8e24aa'));
-      berry.position.set(Math.cos(a) * 0.72, 0.45 + (i % 3) * 0.22, Math.sin(a) * 0.72);
+      const berry = P(MeshBuilder.CreateSphere('be', { diameter: 0.28, segments: 2 }, scene), i % 3 ? '#e0245e' : '#8e24aa', 'grain');
+      berry.position.set(Math.cos(a) * 0.75, 0.4 + (i % 3) * 0.22, Math.sin(a) * 0.75);
       parts.push(berry);
     }
-    t['berry:bush'] = merge('berry-bush', parts, scene);
+    t['berry:bush'] = merge('berry-bush', parts);
   }
-  // boar
+  // boar: round body, big snout, tusks, stubby legs
   {
-    const body = paint(MeshBuilder.CreateBox('a', { width: 1.3, height: 0.7, depth: 0.7 }, scene), C('#6d4c41'));
-    body.position.y = 0.65;
-    const head = paint(MeshBuilder.CreateBox('a', { width: 0.5, height: 0.5, depth: 0.5 }, scene), C('#5d4037'));
-    head.position.set(0.85, 0.6, 0);
-    const snout = paint(MeshBuilder.CreateBox('a', { width: 0.2, height: 0.25, depth: 0.3 }, scene), C('#f8bbd0'));
-    snout.position.set(1.15, 0.5, 0);
+    const body = P(blob(0.62, 9), '#6d4c41', 'fur');
+    body.scaling.set(1.25, 0.85, 0.9);
+    body.position.y = 0.7;
+    const head = P(MeshBuilder.CreateSphere('a', { diameter: 0.62, segments: 5 }, scene), '#5d4037', 'fur');
+    head.position.set(0.8, 0.72, 0);
+    const snout = P(MeshBuilder.CreateCylinder('a', { height: 0.22, diameter: 0.3, tessellation: 8 }, scene), '#f4a7b9', 'grain');
+    snout.rotation.z = Math.PI / 2;
+    snout.position.set(1.12, 0.66, 0);
     const parts = [body, head, snout];
-    for (const [lx, lz] of [[0.4, 0.22], [0.4, -0.22], [-0.4, 0.22], [-0.4, -0.22]]) {
-      const leg = paint(MeshBuilder.CreateBox('a', { width: 0.15, height: 0.35, depth: 0.15 }, scene), C('#4e342e'));
-      leg.position.set(lx, 0.17, lz);
+    for (const side of [-1, 1]) {
+      const tusk = P(MeshBuilder.CreateCylinder('a', { height: 0.22, diameterTop: 0, diameterBottom: 0.07, tessellation: 4 }, scene), '#f2ead8', 'grain');
+      tusk.position.set(1.08, 0.6, side * 0.13);
+      tusk.rotation.z = -0.5;
+      const ear = P(MeshBuilder.CreateCylinder('a', { height: 0.18, diameterTop: 0, diameterBottom: 0.16, tessellation: 4 }, scene), '#4e342e', 'fur');
+      ear.position.set(0.72, 1.02, side * 0.17);
+      parts.push(tusk, ear);
+    }
+    for (const [lx, lz] of [[0.38, 0.22], [0.38, -0.22], [-0.38, 0.22], [-0.38, -0.22]]) {
+      const leg = P(MeshBuilder.CreateCylinder('a', { height: 0.4, diameter: 0.16, tessellation: 6 }, scene), '#4e342e', 'fur');
+      leg.position.set(lx, 0.2, lz);
       parts.push(leg);
     }
-    t['animal:boar'] = merge('animal-boar', parts, scene);
+    t['animal:boar'] = merge('animal-boar', parts);
   }
   // turtle
   {
-    const shell = paint(MeshBuilder.CreateIcoSphere('s', { radius: 0.7, subdivisions: 1 }, scene), C('#558b2f'));
-    shell.scaling.y = 0.5;
+    const shell = P(blob(0.7, 10), '#5f8f31', 'stone');
+    shell.scaling.y = 0.55;
     shell.position.y = 0.3;
-    const head = paint(MeshBuilder.CreateIcoSphere('h', { radius: 0.2, subdivisions: 1 }, scene), C('#9ccc65'));
-    head.position.set(0.8, 0.25, 0);
-    t['animal:turtle'] = merge('animal-turtle', [shell, head], scene);
+    const head = P(MeshBuilder.CreateSphere('h', { diameter: 0.42, segments: 5 }, scene), '#9ccc65', 'grain');
+    head.position.set(0.8, 0.3, 0);
+    t['animal:turtle'] = merge('animal-turtle', [shell, head]);
   }
   return t;
 }

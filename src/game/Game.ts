@@ -15,6 +15,7 @@ import { Building, Entity, Order, Player, Projectile, ResourceNode, Unit } from 
 import { Grid, Point } from './Grid';
 import { TargetFlasher } from './flash';
 import { MeshFactory } from './meshes';
+import { animateUnit, attachUnitModel } from './animate';
 
 export interface GameOptions {
   seed: number;
@@ -154,17 +155,13 @@ export class Game {
 
   /** (Re)create a unit's model, selection ring and health bar from its def. */
   private buildUnitVisual(u: Unit) {
-    const parts = this.meshes.unit(u.def.look, u.owner.color);
-    u.root = parts.root;
-    u.body = parts.body;
-    u.tool = parts.tool;
-    u.carryMesh = parts.carry;
+    attachUnitModel(u, this.meshes.unit(u.def.look, u.owner.color));
     u.ring = this.meshes.ring(0.6, u.owner === this.human ? '#7dff7d' : '#ff6b6b');
     u.ring.parent = u.root;
     u.ring.isVisible = false;
     const bar = this.meshes.healthBar(0.9);
     bar.root.parent = u.root;
-    bar.root.position.y = 2.1;
+    bar.root.position.y = 2.45;
     bar.root.setEnabled(false);
     u.hpBar = bar;
     u.root.rotation.y = u.facing;
@@ -1104,20 +1101,7 @@ export class Game {
     let diff = u.facing - u.root.rotation.y;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     u.root.rotation.y += diff * Math.min(1, dt * 12);
-    u.body.position.y = u.moving ? Math.abs(Math.sin(u.animTime * 11)) * 0.12 : 0;
-    if (u.action === 'work') {
-      u.tool.rotation.x = Math.sin(u.animTime * 9) * 0.9 - 0.3;
-    } else if (u.action === 'attack') {
-      const phase = Math.max(0, u.attackTimer / u.def.attackCooldown);
-      u.tool.rotation.x = u.def.projectile ? 0 : -phase * 1.2;
-      u.body.position.z = u.def.projectile ? 0 : phase * 0.15;
-    } else {
-      u.tool.rotation.x = 0;
-      u.body.position.z = 0;
-    }
-    const carrying = u.carryAmount > 0 && !!u.carryType;
-    u.carryMesh.isVisible = carrying;
-    if (carrying) u.carryMesh.material = this.meshes.mat(this.meshes.carryColor(u.carryType!));
+    animateUnit(u, dt);
     u.ring.isVisible = u.selected;
     const showBar = u.selected || u.hp < u.maxHp;
     u.hpBar.root.setEnabled(showBar);
