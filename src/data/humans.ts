@@ -42,7 +42,7 @@ export const HUMANS: FactionDef = {
       name: 'Spear Thrower',
       description: 'A gatherer armed with throwing spears. Fights from range, but is a clumsy gatherer.',
       // made from a gatherer at the Weapon Hut, not trained
-      cost: { wood: 40, food: 25 },
+      cost: { wood: 35, stone: 15, food: 15 },
       trainTime: 0,
       armedFrom: 'gatherer',
       armTime: 3,
