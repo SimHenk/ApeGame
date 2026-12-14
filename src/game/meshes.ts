@@ -21,6 +21,8 @@ export interface UnitRig {
   axe: TransformNode;
   hammer: TransformNode;
   spear: TransformNode | null;
+  /** spare spears on the back (spear units only) */
+  backSpears: TransformNode | null;
   loads: Record<ResourceType, TransformNode>;
   walkPhase: number;
   workPhase: number;
@@ -166,6 +168,7 @@ export class MeshFactory {
       head.scaling.set(1.3, 0.85, 0.85);
     }
     let spear: TransformNode | null = null;
+    let backSpears: TransformNode | null = null;
     if (warrior) {
       spear = node('spear', tool, 0, 0, 0);
       const shaft = this.part(MeshBuilder.CreateCylinder('shaft', { height: 1.9, diameter: 0.05, tessellation: 5 }, s), spear, '#7a5534', new Vector3(0, 0, 0.3), 'bark');
@@ -173,8 +176,9 @@ export class MeshFactory {
       const tip = this.part(MeshBuilder.CreateCylinder('tip', { height: 0.26, diameterTop: 0, diameterBottom: 0.12, tessellation: 4 }, s), spear, '#d8d2c4', new Vector3(0, 0, 1.36), 'stone');
       tip.rotation.x = Math.PI / 2;
       // spare spears on the back
+      backSpears = node('backspears', body, 0, 0, 0);
       for (const dx of [-0.06, 0.06]) {
-        const back = this.part(MeshBuilder.CreateCylinder('backspear', { height: 1.3, diameter: 0.04, tessellation: 4 }, s), body, '#7a5534', new Vector3(dx, 1.05, -0.3), 'bark');
+        const back = this.part(MeshBuilder.CreateCylinder('backspear', { height: 1.3, diameter: 0.04, tessellation: 4 }, s), backSpears, '#7a5534', new Vector3(dx, 1.05, -0.3), 'bark');
         back.rotation.z = 0.5 + dx * 2;
         back.rotation.x = -0.15;
       }
@@ -206,7 +210,7 @@ export class MeshFactory {
     }
     for (const n of Object.values(loads)) n.setEnabled(false);
 
-    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
+    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, backSpears, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
     return { root, body, tool, carry, rig };
   }
 
