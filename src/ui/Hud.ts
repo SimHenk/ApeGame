@@ -300,6 +300,47 @@ export class Hud {
           },
         });
       }
+      if (b.def.tower) {
+        const t = b.def.tower;
+        out.push({
+          label: 'Load stones',
+          hotkey: 'Q',
+          cost: { stone: t.stoneLoad },
+          tip: `Load ${t.stoneLoad} stones (max ${t.maxStones}). The tower throws them by itself: ${t.stoneDamage} damage, range ${t.stoneRange}.`,
+          enabled: b.stones < t.maxStones && g.canAfford(p, { stone: t.stoneLoad }),
+          run: () => {
+            const err = g.loadTower(b, 'stones');
+            if (err) this.toast(err);
+            this.refresh(true);
+          },
+        });
+        const spearCost = g.towerSpearCost(b);
+        out.push({
+          label: 'Load spears',
+          hotkey: 'W',
+          cost: spearCost,
+          tip: `Load ${t.spearLoad} spears (max ${t.maxSpears}). A Spear Thrower inside throws them from up high: one-shot kills, range +${t.spearRangeBonus}. Right click the tower with a Spear Thrower to put it inside.`,
+          enabled: b.spears < t.maxSpears && g.canAfford(p, spearCost),
+          run: () => {
+            const err = g.loadTower(b, 'spears');
+            if (err) this.toast(err);
+            this.refresh(true);
+          },
+        });
+        if (b.garrison) {
+          const inside = b.garrison;
+          out.push({
+            label: 'Climb out',
+            hotkey: 'E',
+            tip: `Let the ${inside.def.name} out of the tower.`,
+            enabled: true,
+            run: () => {
+              g.orderStop([inside]);
+              this.refresh(true);
+            },
+          });
+        }
+      }
       for (const id of b.def.researches ?? []) {
         const def = f.upgrades[id];
         if (p.upgrades.has(id)) continue;
@@ -430,6 +471,11 @@ export class Hud {
     } else if (own && b.def.arms?.length) {
       const coming = g.unitsOf(g.human).filter((u) => u.order.type === 'arm' && u.order.building === b).length;
       extra = `<div class="desc">${b.def.description}</div>${coming ? `<div class="desc">${coming} on the way to get armed</div>` : ''}`;
+    } else if (own && b.def.tower) {
+      const t = b.def.tower;
+      const gar = b.garrison && b.garrison.alive ? b.garrison : null;
+      extra = `<div class="desc">${gar ? `Inside: ${gar.def.name}${gar.def.maxSpears ? ` (${gar.spears} spear in hand)` : ''}` : 'Nobody inside. Right click it with a Spear Thrower.'}</div>
+        <div class="desc">🗡️ Spears ${b.spears}/${t.maxSpears} &nbsp; 🪨 Stones ${b.stones}/${t.maxStones}</div>`;
     } else if (own && b.def.trickle) extra = `<div class="desc">Producing ${b.def.trickle.amount} ${ICON[b.def.trickle.type]} every ${b.def.trickle.interval}s</div>`;
     else extra = `<div class="desc">${b.def.description}</div>`;
     this.info = `<div class="title" style="color:${b.owner.color}">${b.def.name}${own ? '' : ' (enemy)'}</div>${hp}${extra}`;
@@ -563,5 +609,7 @@ function describeOrder(u: Unit): string {
       return o.paid ? `Getting armed at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for weapons`;
     case 'resupply':
       return 'Bringing spears to a Spear Thrower';
+    case 'garrison':
+      return o.inside ? `Inside the ${o.building.def.name}` : `Climbing into the ${o.building.def.name}`;
   }
 }

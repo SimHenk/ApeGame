@@ -51,6 +51,8 @@ export type Order =
   | { type: 'build'; building: Building }
   /** walk to a building (e.g. Weapon Hut) and get turned into another unit */
   | { type: 'arm'; building: Building; into: string; paid: boolean; cost?: Cost }
+  /** sitting inside a tower */
+  | { type: 'garrison'; building: Building; inside: boolean }
   /** Spear Carrier walks to a spear unit and hands over spears */
   | { type: 'resupply'; target: Unit; resume: Point | null };
 
@@ -119,6 +121,13 @@ export class Building extends Entity {
   rally: Point | null = null;
   rallyNode: ResourceNode | null = null;
   trickleTimer = 0;
+  /** towers: who sits inside, and what's loaded */
+  garrison: Unit | null = null;
+  stones = 0;
+  spears = 0;
+  attackTimer = 0;
+  scanTimer = 0;
+  target: Entity | null = null;
   constructor(owner: Player, public def: BuildingDef, public cx: number, public cz: number, complete: boolean) {
     super(owner, def.hp);
     this.x = cx + def.size / 2;
@@ -182,5 +191,5 @@ export interface Projectile {
   target: Entity;
   damage: number;
   speed: number;
-  attacker: Unit;
+  attacker: Entity;
 }

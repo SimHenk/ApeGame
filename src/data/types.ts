@@ -6,7 +6,7 @@ export type Cost = Partial<Record<ResourceType, number>>;
 
 /** Simple description of how a unit looks, built from primitive shapes. */
 export type UnitLook = 'worker' | 'spear' | 'archer' | 'carrier' | 'leader';
-export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks';
+export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks' | 'tower' | 'workshop' | 'storage';
 
 /** An alternative attack a unit can switch to. */
 export interface AttackDef {
@@ -92,8 +92,24 @@ export interface BuildingDef {
   popProvided?: number;
   /** Passive income, e.g. farms. */
   trickle?: { type: ResourceType; amount: number; interval: number };
+  /** Defensive tower: throws stones on its own, or spears when a spear unit sits inside. */
+  tower?: TowerDef;
   look: BuildingLook;
   hotkey: string;
+}
+
+export interface TowerDef {
+  stoneDamage: number;
+  stoneRange: number;
+  stoneCooldown: number;
+  maxStones: number;
+  /** Stones loaded per click, paid 1 stone each. */
+  stoneLoad: number;
+  /** A spear unit inside throws this much further than on the ground. */
+  spearRangeBonus: number;
+  maxSpears: number;
+  /** Spears loaded per click, paid at the unit's spearCost. */
+  spearLoad: number;
 }
 
 export interface FactionDef {

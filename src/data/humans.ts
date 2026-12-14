@@ -12,7 +12,7 @@ export const HUMANS: FactionDef = {
   playable: true,
   mainBuilding: 'campfireHall',
   worker: 'gatherer',
-  buildMenu: ['hut', 'farm', 'warLodge', 'campfireHall'],
+  buildMenu: ['hut', 'farm', 'warLodge', 'tower', 'campfireHall'],
   startUnits: ['gatherer', 'gatherer', 'gatherer', 'gatherer'],
   startResources: { wood: 200, stone: 100, food: 200, iron: 0 },
   // everyone eats: 1 food per person every 12 s (5 per minute)
@@ -150,6 +150,29 @@ export const HUMANS: FactionDef = {
       researches: ['flintTips', 'ironTips'],
       look: 'barracks',
       hotkey: 'E',
+    },
+    tower: {
+      id: 'tower',
+      name: 'Lookout Tower',
+      description:
+        'Load it with stones and it throws them at enemies (weak). Put a Spear Thrower inside (right click the tower) and it throws deadly spears from up high, using the spears you load.',
+      cost: { wood: 90, stone: 40 },
+      buildTime: 25,
+      hp: 500,
+      armor: 2,
+      size: 3,
+      tower: {
+        stoneDamage: 8,
+        stoneRange: 9,
+        stoneCooldown: 1.6,
+        maxStones: 40,
+        stoneLoad: 20,
+        spearRangeBonus: 3,
+        maxSpears: 10,
+        spearLoad: 5,
+      },
+      look: 'tower',
+      hotkey: 'T',
     },
   },
   upgrades: {
