@@ -3,116 +3,162 @@ import { fbm, lerp, mulberry32, smoothstep } from './noise';
 import type { BaseSpot, MapOptions, MapResource, ResourceKind, TerrainKind } from './types';
 
 /**
- * Layout ("Jungle River", 1v1):
+ * Layout ("Jungle River", 1v1, hand-shaped and NOT mirrored):
  *
- *   NW corner: mountain range, source of the river        NE: player 1 base + beach cove
- *   A jungle river runs diagonally from the NW mountains to the SE mountains,
- *   splitting the map. Three shallow fords cross it (one in the middle, two near the ends),
- *   all lined with sandy beaches.
- *   SW: player 0 base with an ocean cove + beach behind it.
+ *   NW: a big mountain range where the river springs.
+ *   A winding jungle river runs from the NW mountains down to the SE map edge,
+ *   splitting the map in two. Four shallow fords cross it at uneven spots.
+ *   SW: player 0 base on a sea coast (ocean bay in the SW corner, beach behind the base).
+ *   NE: player 1 base on high ground next to a lake, with a rocky ridge to the north.
  *
- * Everything is point-symmetric around the map center, so both players get the same map.
+ * The two sides look different, but each base gets the same guaranteed starting
+ * resources (stone, berries, wood, a boar herd) at similar walking distances.
  */
 
-const DEFAULT_SIZE = 160;
+const DEFAULT_SIZE = 240;
 
 const AMOUNTS: Record<ResourceKind, number> = { tree: 100, rock: 400, berry: 150, animal: 200 };
 const BLOCK: Record<ResourceKind, number> = { tree: 0.45, rock: 1.1, berry: 0.6, animal: 0 };
+
+type P = { x: number; z: number };
+
+function distToSegment(px: number, pz: number, a: P, b: P): { d: number; t: number } {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (pz - a.z) * dz) / len2)) : 0;
+  return { d: Math.hypot(px - (a.x + dx * t), pz - (a.z + dz * t)), t };
+}
 
 export function generateMap(options: MapOptions = {}): GameMap {
   const seed = options.seed ?? 1;
   const S = options.size ?? DEFAULT_SIZE;
   const k = S / DEFAULT_SIZE; // scale layout for other sizes
   const rand = mulberry32(seed * 9301 + 49297);
+  const sc = (x: number, z: number): P => ({ x: x * k, z: z * k });
 
   const baseSpots: BaseSpot[] = [
-    { player: 0, x: 40 * k, z: 40 * k, radius: 16 * k },
-    { player: 1, x: S - 40 * k, z: S - 40 * k, radius: 16 * k },
+    { player: 0, ...sc(52, 56), radius: 17 * k },
+    { player: 1, ...sc(186, 176), radius: 17 * k },
   ];
+
+  // River centre line, from the NW mountains to the SE edge.
+  const river: P[] = [
+    sc(14, 226), sc(44, 200), sc(70, 186), sc(88, 158), sc(112, 136), sc(126, 118),
+    sc(150, 104), sc(166, 80), sc(184, 64), sc(206, 50), sc(224, 24), sc(246, -6),
+  ];
+  const segLen = river.slice(1).map((p, i) => Math.hypot(p.x - river[i].x, p.z - river[i].z));
+  const riverLen = segLen.reduce((a, b) => a + b, 0);
+  /** distance to the river and position along it (0..1) */
+  const riverInfo = (x: number, z: number) => {
+    let best = { d: 1e9, s: 0 };
+    let acc = 0;
+    for (let i = 0; i < river.length - 1; i++) {
+      const r = distToSegment(x, z, river[i], river[i + 1]);
+      if (r.d < best.d) best = { d: r.d, s: (acc + r.t * segLen[i]) / riverLen };
+      acc += segLen[i];
+    }
+    return best;
+  };
+  const fords = [0.3, 0.47, 0.63, 0.82];
+  const riverWidth = (s: number) => (4 + 4 * smoothstep(0.05, 0.5, s)) * k; // narrow near the spring
+
   const mountains = [
-    { x: 14 * k, z: S - 14 * k, r: 34 * k, h: 24 },
-    { x: 34 * k, z: S - 6 * k, r: 18 * k, h: 14 },
-    { x: 6 * k, z: S - 36 * k, r: 18 * k, h: 14 },
+    { ...sc(10, 236), r: 46 * k, h: 26 },
+    { ...sc(44, 238), r: 22 * k, h: 15 },
+    { ...sc(4, 196), r: 22 * k, h: 14 },
+    { ...sc(206, 240), r: 30 * k, h: 13 }, // rocky ridge north of player 1
+    { ...sc(236, 214), r: 18 * k, h: 9 },
   ];
   const hills = [
-    { x: 62 * k, z: 116 * k, r: 13 * k, h: 10 }, // small rocky peak (mirrored near player 0)
-    { x: 4 * k, z: 84 * k, r: 12 * k, h: 7 },
+    { ...sc(100, 32), r: 15 * k, h: 8 },
+    { ...sc(24, 120), r: 13 * k, h: 7 },
+    { ...sc(146, 206), r: 16 * k, h: 9 },
+    { ...sc(214, 112), r: 12 * k, h: 6 },
+    { ...sc(130, 60), r: 9 * k, h: 5 },
   ];
-  const fordsT = [-52 * k, 0, 52 * k];
-  const riverHalfWidth = 6 * k;
-
-  const SQ2 = Math.SQRT2;
-  const mirror = (x: number, z: number) => [S - x, S - z] as const;
-
-  /** River center offset from the anti-diagonal, an odd function of t so the map stays symmetric. */
-  const riverWobble = (t: number) => 7 * k * Math.sin(t / (20 * k)) + 3 * k * Math.sin(t / (8 * k));
+  const ocean = { ...sc(0, 0), r: 38 * k };
+  const lake = { ...sc(228, 160), r: 16 * k };
 
   function rawHeight(x: number, z: number): number {
-    // gentle rolling ground, symmetrised noise
-    const [mx, mz] = mirror(x, z);
-    const n = 0.5 * (fbm(x / 38, z / 38, seed) + fbm(mx / 38, mz / 38, seed));
-    let h = 1.6 + n * 4;
-
-    // hills and mountains (and their mirrors)
+    let h = 1.6 + fbm(x / 42, z / 42, seed) * 4.2;
     const bump = (cx: number, cz: number, r: number, hh: number, rough: number) => {
-      for (const [px, pz] of [[cx, cz], mirror(cx, cz)]) {
-        const d = Math.hypot(x - px, z - pz);
-        if (d < r) {
-          const f = 1 - d / r;
-          const ridge = 0.75 + rough * fbm(x / 9, z / 9, seed + 7);
-          h += hh * f * f * (3 - 2 * f) * ridge;
-        }
+      const d = Math.hypot(x - cx, z - cz);
+      if (d < r) {
+        const f = 1 - d / r;
+        const ridge = 0.75 + rough * fbm(x / 9, z / 9, seed + 7);
+        h += hh * f * f * (3 - 2 * f) * ridge;
       }
     };
-    for (const hl of hills) bump(hl.x, hl.z, hl.r, hl.h, 0.3);
+    for (const hl of hills) bump(hl.x, hl.z, hl.r, hl.h, 0.35);
+    // player 1 sits on a slightly higher plateau
+    h += 1.2 * (1 - smoothstep(30 * k, 60 * k, Math.hypot(x - baseSpots[1].x, z - baseSpots[1].z)));
 
-    // ocean coves behind each base (SW and NE corners)
-    for (const [cx, cz] of [[0, 0], [S, S]]) {
-      const d = Math.hypot(x - cx, z - cz);
-      const shore = 24 * k + 2.5 * k * Math.sin(Math.atan2(z - cz, x - cx) * 6);
-      if (d < shore) h = lerp(-3, 0.3, smoothstep(shore - 14 * k, shore, d));
-      else h = lerp(0.3 + 0.5 * smoothstep(shore, shore + 4 * k, d), h, smoothstep(shore + 4 * k, shore + 12 * k, d));
+    // ocean bay in the SW corner
+    {
+      const d = Math.hypot(x - ocean.x, z - ocean.z);
+      const shore = ocean.r + 4 * k * Math.sin(Math.atan2(z - ocean.z, x - ocean.x) * 5 + 1) + 3 * k * fbm(x / 12, z / 12, seed + 9);
+      if (d < shore) h = lerp(-3, 0.3, smoothstep(shore - 16 * k, shore, d));
+      else h = lerp(0.3 + 0.5 * smoothstep(shore, shore + 4 * k, d), h, smoothstep(shore + 4 * k, shore + 13 * k, d));
+    }
+    // lake east of player 1
+    {
+      const d = Math.hypot(x - lake.x, z - lake.z);
+      const shore = lake.r + 3 * k * Math.sin(Math.atan2(z - lake.z, x - lake.x) * 4);
+      if (d < shore + 10 * k) {
+        const bed = lerp(-2.2, 0.5, smoothstep(shore - 9 * k, shore, d));
+        h = lerp(bed, h, smoothstep(shore, shore + 10 * k, d));
+      }
     }
 
-    // river along the anti-diagonal (x + z = S)
-    const u = (x + z - S) / SQ2;
-    const t = (x - z) / SQ2;
-    const dr = Math.abs(u - riverWobble(t));
+    // winding river with fords
+    const ri = riverInfo(x, z);
+    const w = riverWidth(ri.s);
+    const wob = 1.5 * k * (fbm(x / 10, z / 10, seed + 21) - 0.5);
+    const dr = ri.d + wob;
     let ford = 0;
-    for (const ft of fordsT) ford = Math.max(ford, Math.exp(-((t - ft) ** 2) / (2 * (5 * k) ** 2)));
+    for (const f of fords) ford = Math.max(ford, Math.exp(-(((ri.s - f) * riverLen) ** 2) / (2 * (5 * k) ** 2)));
     const bed = lerp(-2.4, -0.25, ford);
-    if (dr < riverHalfWidth + 16 * k) {
+    if (dr < w + 16 * k) {
       const beachH = 0.45 + 0.25 * fbm(x / 5, z / 5, seed + 3);
-      // bed -> shore -> beach -> normal terrain
-      const toBeach = smoothstep(riverHalfWidth - 3 * k, riverHalfWidth + 1 * k, dr);
-      const toLand = smoothstep(riverHalfWidth + 5 * k, riverHalfWidth + 16 * k, dr);
-      const shoreH = lerp(bed, beachH, toBeach);
-      h = lerp(shoreH, h, toLand);
+      const toBeach = smoothstep(w - 3 * k, w + 1 * k, dr);
+      const toLand = smoothstep(w + 5 * k, w + 16 * k, dr);
+      h = lerp(lerp(bed, beachH, toBeach), h, toLand);
     }
 
-    // mountains (they rise above the river: it springs from them)
     for (const m of mountains) bump(m.x, m.z, m.r, m.h, 0.7);
 
     // flatten base plateaus
     for (const b of baseSpots) {
       const d = Math.hypot(x - b.x, z - b.z);
-      const f = smoothstep(b.radius, b.radius + 8 * k, d);
-      h = lerp(3, h, f);
+      const target = b.player === 0 ? 3 : 4;
+      h = lerp(target, h, smoothstep(b.radius, b.radius + 9 * k, d));
     }
     return h;
   }
 
   // ---------- heights ----------
+  // Sample on a 2 m grid and interpolate in between: the render mesh uses 2 m
+  // triangles, so gameplay heights and the visible ground match.
   const V = S + 1;
   const heights = new Float32Array(V * V);
-  for (let z = 0; z <= S; z++) for (let x = 0; x <= S; x++) heights[z * V + x] = rawHeight(x, z);
-  // enforce exact symmetry (float noise can differ slightly)
+  for (let z = 0; z <= S; z += 2) for (let x = 0; x <= S; x += 2) heights[z * V + x] = rawHeight(x, z);
+  if (S % 2 === 1) {
+    for (let z = 0; z <= S; z++) heights[z * V + S] = rawHeight(S, z);
+    for (let x = 0; x <= S; x++) heights[S * V + x] = rawHeight(x, S);
+  }
+  const H = (x: number, z: number) => heights[Math.min(S, z) * V + Math.min(S, x)];
   for (let z = 0; z <= S; z++)
     for (let x = 0; x <= S; x++) {
-      const a = z * V + x;
-      const b = (S - z) * V + (S - x);
-      if (a < b) heights[b] = heights[a];
+      const oddX = x % 2 === 1 && x < S;
+      const oddZ = z % 2 === 1 && z < S;
+      if (!oddX && !oddZ) continue;
+      if (oddX && !oddZ) heights[z * V + x] = 0.5 * (H(x - 1, z) + H(x + 1, z));
+      else if (!oddX && oddZ) heights[z * V + x] = 0.5 * (H(x, z - 1) + H(x, z + 1));
     }
+  for (let z = 1; z < S; z += 2)
+    for (let x = 1; x < S; x += 2)
+      heights[z * V + x] = 0.25 * (H(x - 1, z - 1) + H(x + 1, z - 1) + H(x - 1, z + 1) + H(x + 1, z + 1));
 
   const hAt = (x: number, z: number) => {
     const ix = Math.min(S - 1, Math.max(0, Math.floor(x)));
@@ -129,26 +175,23 @@ export function generateMap(options: MapOptions = {}): GameMap {
     Math.max(Math.abs(hAt(x + 0.5, z) - hAt(x - 0.5, z)), Math.abs(hAt(x, z + 0.5) - hAt(x, z - 0.5)));
 
   // ---------- jungle mask ----------
-  // Dense jungle where symmetrised noise is high, plus guaranteed patches next to each base.
   const junglePatches = [
-    { x: 18 * k, z: 66 * k, r: 13 * k },
-    { x: 66 * k, z: 16 * k, r: 12 * k },
-    { x: 52 * k, z: 84 * k, r: 10 * k },
-    { x: 88 * k, z: 46 * k, r: 9 * k },
+    { ...sc(22, 92), r: 15 * k },
+    { ...sc(96, 50), r: 12 * k },
+    { ...sc(74, 110), r: 12 * k },
+    { ...sc(160, 150), r: 14 * k },
+    { ...sc(208, 200), r: 12 * k },
+    { ...sc(150, 196), r: 10 * k },
+    { ...sc(196, 120), r: 13 * k },
+    { ...sc(40, 160), r: 12 * k },
   ];
   const jungleness = (x: number, z: number) => {
-    const [mx, mz] = mirror(x, z);
-    let j = 0.5 * (fbm(x / 22, z / 22, seed + 50) + fbm(mx / 22, mz / 22, seed + 50));
-    j = smoothstep(0.44, 0.56, j);
-    for (const p of junglePatches)
-      for (const [px, pz] of [[p.x, p.z], mirror(p.x, p.z)]) {
-        const d = Math.hypot(x - px, z - pz);
-        j = Math.max(j, 1 - smoothstep(p.r * 0.6, p.r, d));
-      }
-    // keep bases and ford approaches open
-    for (const b of baseSpots) j *= smoothstep(b.radius + 4 * k, b.radius + 10 * k, Math.hypot(x - b.x, z - b.z));
-    const t = (x - z) / SQ2;
-    for (const ft of fordsT) j *= smoothstep(5 * k, 9 * k, Math.abs(t - ft));
+    let j = smoothstep(0.45, 0.57, fbm(x / 24, z / 24, seed + 50));
+    for (const p of junglePatches) j = Math.max(j, 1 - smoothstep(p.r * 0.6, p.r, Math.hypot(x - p.x, z - p.z)));
+    for (const b of baseSpots) j *= smoothstep(b.radius + 4 * k, b.radius + 11 * k, Math.hypot(x - b.x, z - b.z));
+    // keep ford approaches open
+    const ri = riverInfo(x, z);
+    for (const f of fords) j *= smoothstep(6 * k, 10 * k, Math.abs(ri.s - f) * riverLen);
     return j;
   };
 
@@ -161,78 +204,87 @@ export function generateMap(options: MapOptions = {}): GameMap {
   };
   const nearBase = (x: number, z: number, pad: number) =>
     baseSpots.some((b) => Math.hypot(x - b.x, z - b.z) < b.radius + pad);
-  /** Place on player 0's half (x + z < S) and mirror to player 1's half. */
   const place = (type: ResourceKind, variant: string, x: number, z: number, spacing: number) => {
-    if (x + z >= S - 0.5) return false; // only generate on one half, mirror the other
     if (x < 1 || z < 1 || x > S - 1 || z > S - 1) return false;
     if (!free(x, z, spacing)) return false;
-    const [mx, mz] = mirror(x, z);
-    const rot = rand() * Math.PI * 2;
-    const scale = 0.8 + rand() * 0.45;
-    for (const [px, pz] of [[x, z], [mx, mz]]) {
-      resources.push({
-        id: resources.length + 1,
-        type,
-        variant,
-        x: px,
-        z: pz,
-        amount: AMOUNTS[type],
-        maxAmount: AMOUNTS[type],
-        blockRadius: BLOCK[type],
-        rotation: rot + (px === x ? 0 : Math.PI),
-        scale,
-      });
-      taken.push({ x: px, z: pz, r: spacing });
-    }
+    resources.push({
+      id: resources.length + 1,
+      type,
+      variant,
+      x,
+      z,
+      amount: AMOUNTS[type],
+      maxAmount: AMOUNTS[type],
+      blockRadius: BLOCK[type],
+      rotation: rand() * Math.PI * 2,
+      scale: 0.8 + rand() * 0.45,
+    });
+    taken.push({ x, z, r: spacing });
     return true;
   };
   const dryFlat = (x: number, z: number, minH: number, maxSlope: number) =>
     hAt(x, z) > minH && slopeAt(x, z) < maxSlope;
 
-  // Clusters near each base: stone, berries, a little wood (guaranteed for a fair start).
-  const scatter = (
-    type: ResourceKind,
-    variant: string | ((x: number, z: number) => string),
-    cx: number,
-    cz: number,
-    radius: number,
-    count: number,
-    spacing: number,
-  ) => {
+  const scatter = (type: ResourceKind, variant: string, cx: number, cz: number, radius: number, count: number, spacing: number) => {
     let placed = 0;
-    for (let tries = 0; tries < count * 40 && placed < count; tries++) {
+    for (let tries = 0; tries < count * 60 && placed < count; tries++) {
       const a = rand() * Math.PI * 2;
       const d = Math.sqrt(rand()) * radius;
       const x = cx + Math.cos(a) * d;
       const z = cz + Math.sin(a) * d;
       if (!dryFlat(x, z, 0.4, 1.0) || nearBase(x, z, 1)) continue;
-      const v = typeof variant === 'string' ? variant : variant(x, z);
-      if (place(type, v, x, z, spacing)) placed++;
+      if (place(type, variant, x, z, spacing)) placed++;
     }
   };
+  /** Cluster at a given distance from a base, in a direction (radians). */
+  const aroundBase = (b: BaseSpot, angle: number, dist: number) => ({
+    x: b.x + Math.cos(angle) * dist * k,
+    z: b.z + Math.sin(angle) * dist * k,
+  });
 
-  const b0 = baseSpots[0];
-  scatter('rock', 'boulder', b0.x + 22 * k, b0.z + 4 * k, 4 * k, 6, 1.6); // starting stone
-  scatter('berry', 'bush', b0.x + 2 * k, b0.z + 21 * k, 4 * k, 6, 1.4); // starting food
-  scatter('animal', 'boar', b0.x + 26 * k, b0.z + 24 * k, 5 * k, 4, 2); // boar herd
-  scatter('animal', 'turtle', 26 * k, 8 * k, 6 * k, 3, 2.5); // turtles on the beach
-  scatter('animal', 'turtle', 8 * k, 26 * k, 6 * k, 3, 2.5);
-  // stone at the foot of the mountains (contested, near the river)
-  scatter('rock', 'boulder', 40 * k, 118 * k, 6 * k, 8, 1.6);
-  scatter('rock', 'boulder', 26 * k, 104 * k, 5 * k, 6, 1.6);
-  // stone near the middle ford (contested)
-  scatter('rock', 'boulder', 70 * k, 70 * k, 5 * k, 5, 1.6);
-  // berries along the jungle edges
-  scatter('berry', 'bush', 70 * k, 32 * k, 5 * k, 5, 1.4);
-  scatter('berry', 'bush', 32 * k, 70 * k, 5 * k, 5, 1.4);
-  scatter('animal', 'boar', 46 * k, 96 * k, 5 * k, 3, 2);
+  // Fair starting resources for each base, but in different directions.
+  const starts: { b: BaseSpot; stone: number; berry: number; boar: number; wood: number }[] = [
+    { b: baseSpots[0], stone: 0.25, berry: 1.75, boar: 0.9, wood: 2.6 },
+    { b: baseSpots[1], stone: 4.0, berry: 2.55, boar: 5.4, wood: 0.6 },
+  ];
+  for (const s of starts) {
+    let p = aroundBase(s.b, s.stone, 24);
+    scatter('rock', 'boulder', p.x, p.z, 4.5 * k, 6, 1.6);
+    p = aroundBase(s.b, s.berry, 22);
+    scatter('berry', 'bush', p.x, p.z, 4.5 * k, 6, 1.4);
+    p = aroundBase(s.b, s.boar, 30);
+    scatter('animal', 'boar', p.x, p.z, 5 * k, 4, 2);
+    p = aroundBase(s.b, s.wood, 25);
+    scatter('tree', 'jungle', p.x, p.z, 6 * k, 12, 1.7);
+  }
+  // turtles on the sea beach and the lake shore
+  scatter('animal', 'turtle', 46 * k, 10 * k, 7 * k, 3, 2.5);
+  scatter('animal', 'turtle', 10 * k, 46 * k, 7 * k, 3, 2.5);
+  scatter('animal', 'turtle', 206 * k, 150 * k, 6 * k, 3, 2.5);
+  // contested stone: mountain foot, hills and near the fords
+  scatter('rock', 'boulder', 58 * k, 216 * k, 7 * k, 9, 1.6);
+  scatter('rock', 'boulder', 30 * k, 182 * k, 6 * k, 6, 1.6);
+  scatter('rock', 'boulder', 196 * k, 218 * k, 6 * k, 7, 1.6);
+  scatter('rock', 'boulder', 118 * k, 150 * k, 5 * k, 5, 1.6);
+  scatter('rock', 'boulder', 142 * k, 92 * k, 5 * k, 5, 1.6);
+  scatter('rock', 'boulder', 104 * k, 46 * k, 6 * k, 6, 1.6);
+  scatter('rock', 'boulder', 212 * k, 100 * k, 5 * k, 5, 1.6);
+  // berries and game around the map
+  scatter('berry', 'bush', 84 * k, 92 * k, 5 * k, 6, 1.4);
+  scatter('berry', 'bush', 38 * k, 132 * k, 5 * k, 5, 1.4);
+  scatter('berry', 'bush', 170 * k, 128 * k, 5 * k, 6, 1.4);
+  scatter('berry', 'bush', 228 * k, 76 * k, 5 * k, 5, 1.4);
+  scatter('berry', 'bush', 128 * k, 222 * k, 5 * k, 5, 1.4);
+  scatter('animal', 'boar', 70 * k, 140 * k, 6 * k, 3, 2);
+  scatter('animal', 'boar', 150 * k, 50 * k, 6 * k, 3, 2);
+  scatter('animal', 'boar', 120 * k, 190 * k, 6 * k, 3, 2);
+  scatter('animal', 'boar', 224 * k, 128 * k, 6 * k, 3, 2);
 
-  // Trees: jungle trees in the jungle mask, palms on beaches. Poisson-ish dart throwing.
+  // Trees: jungle trees in the jungle mask, palms on beaches. Dart throwing.
   const treeTries = Math.floor(S * S * 0.9);
   for (let i = 0; i < treeTries; i++) {
     const x = 1 + rand() * (S - 2);
     const z = 1 + rand() * (S - 2);
-    if (x + z >= S - 0.5) continue;
     const h = hAt(x, z);
     if (h < WATER_LEVEL + 0.25) continue;
     const slope = slopeAt(x, z);
@@ -243,7 +295,7 @@ export function generateMap(options: MapOptions = {}): GameMap {
       place('tree', 'palm', x, z, 2.6);
       continue;
     }
-    if (h > 11 || slope > 1.0) continue;
+    if (h > 12 || slope > 1.0) continue;
     const j = jungleness(x, z);
     if (j <= 0.05) {
       if (rand() < 0.995 || nearBase(x, z, 6)) continue; // lone trees in the open
