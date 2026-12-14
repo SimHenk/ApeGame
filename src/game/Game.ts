@@ -13,6 +13,7 @@ import { RESOURCE_TYPES } from '../data/types';
 import type { MapData, MapProvider, MapView } from '../world/mapTypes';
 import { Building, Entity, Order, Player, Projectile, ResourceNode, Unit } from './entities';
 import { Grid, Point } from './Grid';
+import { TargetFlasher } from './flash';
 import { MeshFactory } from './meshes';
 
 export interface GameOptions {
@@ -23,6 +24,8 @@ export interface GameOptions {
 }
 
 const PLAYER_COLORS = ['#2f7fe0', '#d63a3a'];
+/** How far (beyond both edges) a unit can reach a resource it is gathering. */
+const GATHER_REACH = 0.9;
 
 export class Game {
   readonly scene: Scene;
@@ -30,6 +33,7 @@ export class Game {
   readonly view: MapView;
   readonly grid: Grid;
   readonly meshes: MeshFactory;
+  readonly flasher: TargetFlasher;
   readonly players: Player[];
   readonly units: Unit[] = [];
   readonly buildings: Building[] = [];
@@ -61,6 +65,7 @@ export class Game {
     const sun = new DirectionalLight('sun', new Vector3(-0.5, -1, 0.35), scene);
     sun.intensity = 0.75;
     this.meshes = new MeshFactory(scene);
+    this.flasher = new TargetFlasher(scene);
 
     this.map = opts.mapProvider.generate(opts.seed);
     this.view = opts.mapProvider.render(scene, this.map);
@@ -448,14 +453,20 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- queries
-  nearestNode(type: ResourceType, p: Point, maxDist = Infinity, near?: Point): ResourceNode | null {
+  nearestNode(
+    type: ResourceType,
+    p: Point,
+    maxDist = Infinity,
+    near?: Point,
+    accept?: (n: ResourceNode) => boolean,
+  ): ResourceNode | null {
     let best: ResourceNode | null = null;
     let bestD = maxDist;
     const ref = near ?? p;
     for (const n of this.nodes.values()) {
       if (n.type !== type || n.depleted) continue;
       const d = Math.hypot(n.x - ref.x, n.z - ref.z);
-      if (d < bestD) {
+      if (d < bestD && (!accept || accept(n))) {
         bestD = d;
         best = n;
       }
@@ -512,6 +523,7 @@ export class Game {
     this.separate(dt);
     for (const b of this.buildings) if (b.alive) this.updateBuilding(b, dt);
     this.updateProjectiles(dt);
+    this.flasher.update(dt);
     for (const u of this.units) if (u.alive) this.syncUnitVisual(u, dt);
     for (const b of this.buildings) if (b.alive) this.updateBuildingVisual(b);
     this.cleanup();
@@ -629,8 +641,10 @@ export class Game {
           this.setOrder(u, { type: 'return', resume: node, resumeType: node.type, resumeAt: { x: node.x, z: node.z } });
           break;
         }
-        if (node.edgeDistance(u) - u.radius <= 0.55) {
+        if (this.inGatherReach(u, node)) {
           u.path = [];
+          o.approach = null;
+          o.misses = 0;
           u.facing = Math.atan2(node.x - u.x, node.z - u.z);
           u.action = 'work';
           u.workTimer += dt;
@@ -642,7 +656,7 @@ export class Game {
             u.carryAmount += 1;
           }
         } else {
-          this.moveTowards(u, node, dt, 0);
+          this.approachNode(u, o, dt);
         }
         break;
       }
@@ -715,6 +729,71 @@ export class Game {
         break;
       }
     }
+  }
+
+  /**
+   * Close enough to work a resource. Big resources (boulders, bushes) block a
+   * ring of grid cells, so units can only stand on the free cells around them;
+   * the reach has to cover the centre of those cells.
+   */
+  private inGatherReach(u: Unit, node: ResourceNode) {
+    return node.edgeDistance(u) - u.radius <= GATHER_REACH;
+  }
+
+  /** Walk to a free spot next to the node; switch to another node if this one can't be reached. */
+  private approachNode(u: Unit, o: Extract<Order, { type: 'gather' }>, dt: number) {
+    const node = o.node;
+    if (!o.approach) o.approach = this.gatherSpot(node, u);
+    if (!o.approach) {
+      this.retargetGather(u, o);
+      return;
+    }
+    if (this.moveTowards(u, o.approach, dt, 0) && !this.inGatherReach(u, node)) {
+      // path ended (or failed) short of the node: try another spot, then another node
+      o.misses = (o.misses ?? 0) + 1;
+      o.approach = null;
+      u.path = [];
+      u.pathGoal = null;
+      if (o.misses >= 3) this.retargetGather(u, o);
+    }
+  }
+
+  private retargetGather(u: Unit, o: Extract<Order, { type: 'gather' }>) {
+    const tried = o.node;
+    const next = this.nearestNode(tried.type, u, 20, tried, (n) => n !== tried && !!this.gatherSpot(n, u));
+    if (next) {
+      this.setOrder(u, { type: 'gather', node: next });
+    } else if (u.carryAmount > 0) {
+      this.setOrder(u, { type: 'return', resumeType: tried.type, resumeAt: { x: tried.x, z: tried.z } });
+    } else {
+      this.setOrder(u, { type: 'idle' });
+    }
+  }
+
+  /** Centre of the free grid cell next to `node` that is closest to `from`, or null if the node is walled in. */
+  gatherSpot(node: ResourceNode, from: Point): Point | null {
+    const r = Math.max(0.5, node.data.blockRadius ?? 0.5);
+    const maxD = r + GATHER_REACH + 0.45 - 0.2; // stay a bit inside the reach
+    const span = Math.ceil(maxD) + 1;
+    const [ncx, ncz] = this.grid.cellOf(node.x, node.z);
+    const c = this.map.cellSize;
+    let best: Point | null = null;
+    let bestD = Infinity;
+    for (let dz = -span; dz <= span; dz++)
+      for (let dx = -span; dx <= span; dx++) {
+        const cx = ncx + dx;
+        const cz = ncz + dz;
+        if (!this.grid.isFree(cx, cz)) continue;
+        const px = (cx + 0.5) * c;
+        const pz = (cz + 0.5) * c;
+        if (Math.hypot(px - node.x, pz - node.z) > maxD) continue;
+        const d = Math.hypot(px - from.x, pz - from.z);
+        if (d < bestD) {
+          bestD = d;
+          best = { x: px, z: pz };
+        }
+      }
+    return best;
   }
 
   private finishAttack(u: Unit) {
