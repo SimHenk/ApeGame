@@ -42,7 +42,8 @@ export const HUMANS: FactionDef = {
     spearThrower: {
       id: 'spearThrower',
       name: 'Spear Thrower',
-      description: 'A gatherer armed with throwing spears. Fights from range, but is a clumsy gatherer.',
+      description:
+        'A gatherer with a spear. Throw stance: one throw kills almost anything, but then the spear is gone. Melee stance: keeps the spear and stabs (3 hits to kill a warrior). A clumsy gatherer.',
       // made from a gatherer at the Weapon Hut, not trained
       cost: { wood: 35, stone: 15, food: 15 },
       trainTime: 0,
@@ -52,11 +53,17 @@ export const HUMANS: FactionDef = {
       hp: 75,
       armor: 1,
       speed: 4.2,
-      damage: 9,
+      // the throw: one-shots anything but the Leader and buildings
+      damage: 100,
       attackRange: 7,
-      attackCooldown: 1.8,
-      sightRange: 12,
+      attackCooldown: 1.5,
       projectile: true,
+      maxSpears: 1,
+      spearCost: { wood: 10, stone: 5 },
+      // 26 - 1 armor = 25: three stabs kill a Spear Thrower (75 HP)
+      melee: { damage: 26, range: 1.0, cooldown: 1.2 },
+      unarmed: { damage: 3, range: 0.6, cooldown: 1.5 },
+      sightRange: 12,
       warrior: true,
       canGather: true,
       carryCapacity: 5,
@@ -117,7 +124,7 @@ export const HUMANS: FactionDef = {
       armor: 2,
       size: 6,
       arms: ['spearThrower'],
-      researches: ['flintTips'],
+      researches: ['flintTips', 'ironTips'],
       look: 'barracks',
       hotkey: 'E',
     },
@@ -126,12 +133,22 @@ export const HUMANS: FactionDef = {
     flintTips: {
       id: 'flintTips',
       name: 'Sharpened Flint',
-      description: '+4 damage for Spear Throwers.',
+      description: '+4 melee damage for Spear Throwers.',
       cost: { wood: 100, stone: 120 },
       researchTime: 40,
       damageBonus: 4,
       affects: ['spearThrower'],
       hotkey: 'E',
+    },
+    ironTips: {
+      id: 'ironTips',
+      name: 'Iron Spearheads',
+      description: '+10 melee damage for Spear Throwers. Stabs kill in 2 hits.',
+      cost: { wood: 60, iron: 80 },
+      researchTime: 45,
+      damageBonus: 10,
+      affects: ['spearThrower'],
+      hotkey: 'R',
     },
   },
 };

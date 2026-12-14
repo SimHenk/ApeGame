@@ -39,7 +39,9 @@ export class AIController {
     const units = g.unitsOf(p);
     const buildings = g.buildingsOf(p);
     const workers = units.filter((u) => !u.def.warrior);
-    const army = units.filter((u) => u.def.warrior);
+    const warriors = units.filter((u) => u.def.warrior);
+    // spear throwers without a spear walk to the hut on their own; leave them out of attacks
+    const army = warriors.filter((u) => !u.def.maxSpears || u.spears > 0);
     const hall = buildings.find((b) => b.def.id === f.mainBuilding) ?? buildings[0];
     if (!hall) return;
     const count = (id: string) => buildings.filter((b) => b.def.id === id).length;
@@ -56,7 +58,7 @@ export class AIController {
     const targetArmy = g.time < 300 ? 4 : g.time < 600 ? 10 : 20;
     for (const b of buildings) {
       if (!b.complete || !b.def.trains?.includes(f.worker)) continue;
-      if (b.queue.length === 0 && workers.length + army.length + queued(f.worker) < targetWorkers + targetArmy) g.enqueue(b, 'unit', f.worker);
+      if (b.queue.length === 0 && workers.length + warriors.length + queued(f.worker) < targetWorkers + targetArmy) g.enqueue(b, 'unit', f.worker);
     }
 
     // --- build order
@@ -117,6 +119,11 @@ export class AIController {
     if (lodges.length && !p.upgrades.has('flintTips') && queued('flintTips') === 0 && army.length >= 4 && p.resources.stone >= 160) {
       g.enqueue(lodges[0], 'upgrade', 'flintTips');
     }
+    if (lodges.length && f.upgrades.ironTips && !p.upgrades.has('ironTips') && queued('ironTips') === 0 && army.length >= 6 && g.canAfford(p, f.upgrades.ironTips.cost)) {
+      g.enqueue(lodges[lodges.length - 1], 'upgrade', 'ironTips');
+    }
+    // every third spear warrior keeps the spear and fights in melee, the rest throw
+    for (const u of warriors) if (u.def.melee) u.stance = u.id % 3 === 0 ? 'melee' : 'throw';
 
     // --- army: arm spare gatherers at the Weapon Hut, a couple at a time
     const warriorDefs = Object.values(f.units).filter((d) => d.armedFrom === f.worker && d.warrior);
@@ -126,7 +133,7 @@ export class AIController {
       const minWorkers = g.time < 300 ? 8 : 12;
       const underAttack = !!this.lastThreat && g.time - this.lastThreat.time < 10;
       const spare = workers.length - arming.length - (underAttack ? 4 : minWorkers);
-      let budget = Math.min(spare, 2 - arming.length, targetArmy - army.length);
+      let budget = Math.min(spare, 2 - arming.length, targetArmy - warriors.length);
       // pay later on arrival, so only send as many as we can afford right now
       while (budget > 0 && g.canAfford(p, scaleCost(into.cost, arming.length + 1))) {
         const pick = workers

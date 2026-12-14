@@ -8,6 +8,13 @@ export type Cost = Partial<Record<ResourceType, number>>;
 export type UnitLook = 'worker' | 'spear' | 'archer';
 export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks';
 
+/** An alternative attack a unit can switch to. */
+export interface AttackDef {
+  damage: number;
+  range: number;
+  cooldown: number;
+}
+
 export interface UnitDef {
   id: string;
   name: string;
@@ -34,6 +41,17 @@ export interface UnitDef {
   armedFrom?: string;
   /** Seconds a unit stands at the building while being armed. */
   armTime?: number;
+  /**
+   * Spear units: how many spears they can hold. The main attack (damage,
+   * attackRange...) is the throw and uses up one spear.
+   */
+  maxSpears?: number;
+  /** Price of one new spear at the Weapon Hut. */
+  spearCost?: Cost;
+  /** Melee stance: stab with the spear instead of throwing it. */
+  melee?: AttackDef;
+  /** Attack used when the unit has no spear left (bare fists). */
+  unarmed?: AttackDef;
   carryCapacity?: number;
   gatherTime?: number; // seconds per resource unit
   look: UnitLook;

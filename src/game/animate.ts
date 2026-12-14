@@ -122,7 +122,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function activityOf(u: Unit): Activity {
   const carrying = u.carryAmount > 0 && !!u.carryType;
-  if (u.action === 'attack') return u.def.projectile ? 'throw' : 'stab';
+  if (u.action === 'attack') return u.attackStyle === 'throw' ? 'throw' : 'stab';
   if (u.action === 'work') {
     const o = u.order;
     if (o.type === 'gather') {
@@ -261,7 +261,7 @@ export function animateUnit(u: Unit, dt: number) {
       break;
     }
     case 'throw': {
-      const ph = Math.max(0, Math.min(1, u.attackTimer / u.def.attackCooldown)); // 1 right after a throw, 0 when ready
+      const ph = Math.max(0, Math.min(1, u.attackTimer / u.cooldownNow)); // 1 right after a throw, 0 when ready
       let a: number;
       let showSpear = true;
       if (ph > 0.8) {
@@ -280,7 +280,7 @@ export function animateUnit(u: Unit, dt: number) {
       break;
     }
     case 'stab': {
-      const ph = Math.max(0, Math.min(1, u.attackTimer / u.def.attackCooldown));
+      const ph = Math.max(0, Math.min(1, u.attackTimer / u.cooldownNow));
       const a = ph > 0.75 ? -1.4 : mix(-2.6, -1.4, ease(ph / 0.75));
       p.arms = [a + 0.2, a];
       p.lean = ph > 0.75 ? 0.25 : 0;

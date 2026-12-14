@@ -177,9 +177,19 @@ export class Game {
     u.maxHp = def.hp;
     u.hp = Math.max(1, Math.round(def.hp * ratio));
     u.attackTimer = 0;
+    u.spears = def.maxSpears ?? 0;
     this.buildUnitVisual(u);
     u.root.rotation.y = facing;
     this.syncUnitVisual(u, 0);
+  }
+
+  /** What refilling a spear unit's hands costs. */
+  restockCost(u: Unit): Cost {
+    const per = u.def.spearCost ?? {};
+    const n = Math.max(0, (u.def.maxSpears ?? 0) - u.spears);
+    const out: Cost = {};
+    for (const r of RESOURCE_TYPES) if (per[r]) out[r] = per[r]! * n;
+    return out;
   }
 
   /** Buildings of a player that can arm units into the given unit type. */
@@ -255,8 +265,29 @@ export class Game {
   buildingsOf(p: Player) {
     return this.buildings.filter((b) => b.owner === p && b.alive);
   }
+  /** The attack a unit uses right now: thrown spear, stab, or bare fists. */
+  weapon(u: Unit): { style: 'throw' | 'stab' | 'punch'; damage: number; range: number; cooldown: number; projectile: boolean } {
+    const d = u.def;
+    if (d.maxSpears) {
+      if (u.spears <= 0) {
+        const f = d.unarmed ?? { damage: 3, range: 0.6, cooldown: 1.5 };
+        return { style: 'punch', damage: f.damage, range: f.range, cooldown: f.cooldown, projectile: false };
+      }
+      if (u.stance === 'melee' && d.melee) {
+        return { style: 'stab', damage: d.melee.damage + this.damageBonus(u), range: d.melee.range, cooldown: d.melee.cooldown, projectile: false };
+      }
+      return { style: 'throw', damage: d.damage, range: d.attackRange, cooldown: d.attackCooldown, projectile: true };
+    }
+    return { style: d.projectile ? 'throw' : 'stab', damage: d.damage + this.damageBonus(u), range: d.attackRange, cooldown: d.attackCooldown, projectile: !!d.projectile };
+  }
+
+  /** Damage that the current weapon does (used by the HUD). */
   unitDamage(u: Unit) {
-    let d = u.def.damage;
+    return this.weapon(u).damage;
+  }
+
+  private damageBonus(u: Unit) {
+    let d = 0;
     for (const up of u.owner.upgrades) {
       const def = u.owner.faction.upgrades[up];
       if (def && def.affects.includes(u.def.id)) d += def.damageBonus;
@@ -351,8 +382,7 @@ export class Game {
     const o = u.order;
     if (o.type !== 'arm' || !o.paid) return;
     o.paid = false;
-    const def = u.owner.faction.units[o.into];
-    if (def) this.refund(u.owner, def.cost);
+    if (o.cost) this.refund(u.owner, o.cost);
   }
 
   orderMove(units: Unit[], target: Point, attackMove = false) {
@@ -390,7 +420,8 @@ export class Game {
     let sent = 0;
     for (const u of units) {
       const def = u.owner.faction.units[into];
-      if (!def || def.armedFrom !== u.def.id) continue;
+      const restock = into === u.def.id && !!def?.maxSpears;
+      if (!def || (def.armedFrom !== u.def.id && !restock)) continue;
       let b = at && at.alive && at.complete && at.def.arms?.includes(into) ? at : null;
       if (!b) {
         let bestD = Infinity;
@@ -575,8 +606,14 @@ export class Game {
     }
   }
 
+  /** Fights on its own: a warrior that still has its weapon. */
   private isMilitary(u: Unit) {
-    return !!u.def.warrior;
+    return !!u.def.warrior && (!u.def.maxSpears || u.spears > 0);
+  }
+
+  /** Switch spear units between throwing and stabbing. */
+  setStance(units: Unit[], stance: 'throw' | 'melee') {
+    for (const u of units) if (u.def.melee) u.stance = stance;
   }
 
   private updateUnit(u: Unit, dt: number) {
@@ -586,6 +623,14 @@ export class Game {
     const o = u.order;
     switch (o.type) {
       case 'idle': {
+        if (u.def.maxSpears && u.spears < u.def.maxSpears) {
+          // no spear: walk to the Weapon Hut for a new one, if we can pay
+          u.restockTimer -= dt;
+          if (u.restockTimer <= 0) {
+            u.restockTimer = 3;
+            if (this.canAfford(u.owner, this.restockCost(u))) this.orderArm([u], u.def.id);
+          }
+        }
         if (this.isMilitary(u)) {
           u.scanTimer -= dt;
           if (u.scanTimer <= 0) {
@@ -628,8 +673,14 @@ export class Game {
           this.finishAttack(u);
           break;
         }
+        // out of spears: stop hunting on our own, go get a new one
+        if (u.def.maxSpears && u.spears <= 0 && (u.autoTarget || u.resumeMove)) {
+          this.setOrder(u, { type: 'idle' });
+          break;
+        }
         const dist = t.edgeDistance(u) - u.radius;
-        const range = u.def.attackRange;
+        const w = this.weapon(u);
+        const range = w.range;
         if (u.autoTarget && u.guardPos && Math.hypot(u.x - u.guardPos.x, u.z - u.guardPos.z) > u.def.sightRange * 2) {
           // chased too far, go back
           const g = u.guardPos;
@@ -640,8 +691,10 @@ export class Game {
           u.path = [];
           u.facing = Math.atan2(t.x - u.x, t.z - u.z);
           u.action = 'attack';
+          u.attackStyle = w.style;
+          u.cooldownNow = w.cooldown;
           if (u.attackTimer <= 0) {
-            u.attackTimer = u.def.attackCooldown;
+            u.attackTimer = w.cooldown;
             this.attack(u, t);
           }
         } else {
@@ -724,6 +777,8 @@ export class Game {
           this.setOrder(u, { type: 'idle' });
           break;
         }
+        const restock = o.into === u.def.id;
+        const cost = restock ? this.restockCost(u) : def.cost;
         if (b.edgeDistance(u) - u.radius > 0.7) {
           this.moveTowards(u, b, dt, 0);
           break;
@@ -731,17 +786,26 @@ export class Game {
         u.path = [];
         u.facing = Math.atan2(b.x - u.x, b.z - u.z);
         if (!o.paid) {
-          if (!this.canAfford(u.owner, def.cost)) {
-            if (u.owner === this.human) this.message(`Not enough ${this.missing(u.owner, def.cost)} to make a ${def.name}`);
+          if (!this.canAfford(u.owner, cost)) {
+            if (u.owner === this.human) this.message(`Not enough ${this.missing(u.owner, cost)} for ${restock ? 'new spears' : `a ${def.name}`}`);
+            u.restockTimer = 15; // don't walk straight back
             this.setOrder(u, { type: 'idle' });
             break;
           }
-          this.pay(u.owner, def.cost);
+          this.pay(u.owner, cost);
           o.paid = true;
+          o.cost = cost;
         }
         u.action = 'work';
         u.workTimer += dt;
-        if (u.workTimer >= (def.armTime ?? 3)) {
+        if (restock && u.workTimer >= 1.5) {
+          o.paid = false;
+          u.spears = def.maxSpears ?? 0;
+          this.setOrder(u, { type: 'idle' });
+          this.sendToRally(u, b);
+          break;
+        }
+        if (!restock && u.workTimer >= (def.armTime ?? 3)) {
           o.paid = false; // spent
           this.convertUnit(u, def);
           this.setOrder(u, { type: 'idle' });
@@ -901,8 +965,10 @@ export class Game {
   }
 
   private attack(u: Unit, t: Entity) {
-    const dmg = this.unitDamage(u);
-    if (u.def.projectile) {
+    const w = this.weapon(u);
+    const dmg = w.damage;
+    if (w.projectile) {
+      if (u.def.maxSpears) u.spears--; // the spear is gone once thrown
       // a thrown spear: a long, thick arrow, a bit slower
       const mesh = this.meshes.arrow();
       mesh.scaling.set(1.5, 1.5, 2.2);

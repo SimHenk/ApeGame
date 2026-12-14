@@ -63,6 +63,7 @@ export class Hud {
           <li><b>A</b> then left click: attack-move</li>
           <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
           <li><b>Q W E R</b> use the buttons in the command panel</li>
+          <li><b>F</b> with Spear Throwers selected: switch between throwing (one-shot, spear is lost) and melee (keeps the spear)</li>
           <li><b>D</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers</li>
           <li><b>Drag a box</b> around units to select them all</li>
           <li><b>Ctrl + 1–9</b> make a group, <b>Shift + 1–9</b> add to it, <b>1–9</b> select it (twice: jump there). Or use the group bar above the minimap</li>
@@ -243,6 +244,23 @@ export class Hud {
           },
         });
       }
+      // spear units: switch between throwing and stabbing
+      const spearUnits = units.filter((u) => u.def.melee);
+      if (spearUnits.length) {
+        const allMelee = spearUnits.every((u) => u.stance === 'melee');
+        out.push({
+          label: allMelee ? 'Throw stance' : 'Melee stance',
+          hotkey: 'F',
+          tip: allMelee
+            ? 'Throw the spear: one throw kills almost anything, but the spear is gone after.'
+            : 'Keep the spear and stab: weaker (3 hits to kill), but the spear is never lost.',
+          enabled: true,
+          run: () => {
+            g.setStance(spearUnits, allMelee ? 'throw' : 'melee');
+            this.refresh(true);
+          },
+        });
+      }
       out.push({ label: 'Attack-move', hotkey: 'A', tip: 'Walk to a spot and fight anything on the way.', enabled: true, run: () => this.controls.setAttackMove(true) });
       out.push({ label: 'Stop', hotkey: 'S', tip: 'Stop what they are doing.', enabled: true, run: () => this.controls.stopSelected() });
       return out;
@@ -272,7 +290,7 @@ export class Hud {
           label: `Arm a ${from.name}`,
           hotkey: def.hotkey,
           cost: def.cost,
-          tip: `Call the nearest ${from.name} here to become a ${def.name}. ${def.description} HP ${def.hp}, damage ${def.damage}, range ${def.attackRange}.`,
+          tip: `Call the nearest ${from.name} here to become a ${def.name}. ${def.description} HP ${def.hp}.`,
           enabled: g.canAfford(p, def.cost),
           run: () => {
             const pick = this.pickForArming(b, from.id);
@@ -379,10 +397,13 @@ export class Hud {
     const own = e.owner === g.human;
     const hp = `<div class="hp"><div style="width:${(100 * e.hp) / e.maxHp}%"></div><span>${Math.ceil(e.hp)} / ${e.maxHp}</span></div>`;
     if (e instanceof Unit) {
-      const dmg = g.unitDamage(e);
+      const w = g.weapon(e);
       const doing = describeOrder(e);
+      const weaponText = e.def.maxSpears
+        ? ` &nbsp; 🗡️ ${e.spears}/${e.def.maxSpears} spear${e.def.maxSpears > 1 ? 's' : ''} · ${w.style === 'throw' ? 'throwing' : w.style === 'stab' ? 'melee' : 'no spear!'}`
+        : '';
       this.info = `<div class="title" style="color:${e.owner.color}">${e.def.name}${own ? '' : ' (enemy)'}</div>${hp}
-        <div class="stats">⚔️ ${dmg} &nbsp; 🛡️ ${e.def.armor} &nbsp; 🎯 ${e.def.attackRange > 2 ? e.def.attackRange : 'melee'}</div>
+        <div class="stats">⚔️ ${w.damage} &nbsp; 🛡️ ${e.def.armor} &nbsp; 🎯 ${w.range > 2 ? w.range : 'melee'}${weaponText}</div>
         <div class="desc">${own ? doing : e.def.description}</div>
         ${e.carryAmount > 0 && e.carryType ? `<div class="desc">Carrying ${e.carryAmount} ${ICON[e.carryType]}</div>` : ''}`;
       return;
@@ -536,6 +557,7 @@ function describeOrder(u: Unit): string {
     case 'build':
       return `Building ${o.building.def.name}`;
     case 'arm':
+      if (o.into === u.def.id) return o.paid ? 'Getting a new spear' : `Walking to the ${o.building.def.name} for a new spear`;
       return o.paid ? `Getting armed at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for weapons`;
   }
 }
