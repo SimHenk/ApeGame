@@ -48,6 +48,10 @@ export class AIController {
     const count = (id: string) => buildings.filter((b) => b.def.id === id).length;
     const queued = (id: string) => buildings.reduce((n, b) => n + b.queue.filter((q) => q.id === id).length, 0);
     const popFree = g.popCap(p) - g.popUsed(p);
+    // after 9 minutes, save up for a Leader: extras only spend what's above its cost
+    const leaderDef = Object.values(f.units).find((d) => d.unique && d.warrior);
+    const reserve: Cost = leaderDef && g.time > 540 && !g.hasUnique(p, leaderDef.id) ? leaderDef.cost : {};
+    const canSpend = (c: Cost) => g.canAfford(p, addCost(c, reserve));
 
     // --- housing
     const unfinishedHut = buildings.some((b) => b.def.id === 'hut' && !b.complete);
@@ -66,12 +70,32 @@ export class AIController {
     if (workers.length >= 6 && count('farm') < Math.min(3, Math.floor(workers.length / 4))) this.build('farm', hall, workers, 1);
     if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
 
+    // --- tool maker and its gathering upgrades, once the economy is going
+    if (f.buildings.toolMaker && workers.length >= 10 && g.time > 240 && count('toolMaker') < 1) this.build('toolMaker', hall, workers, 1);
+    const toolMaker = buildings.find((b) => b.def.id === 'toolMaker' && b.complete);
+    if (toolMaker && toolMaker.queue.length === 0) {
+      for (const id of toolMaker.def.researches ?? []) {
+        const up = f.upgrades[id];
+        if (p.upgrades.has(id) || (up.requires && !p.upgrades.has(up.requires))) continue;
+        // keep some wood for spears and huts
+        if (p.resources.wood - (up.cost.wood ?? 0) < 80 || !canSpend(up.cost)) continue;
+        g.enqueue(toolMaker, 'upgrade', id);
+        break;
+      }
+    }
+
+    // --- a Leader once the tribe is big enough
+    if (leaderDef && g.time > 540 && !g.hasUnique(p, leaderDef.id) && g.canAfford(p, leaderDef.cost) && popFree >= leaderDef.pop) {
+      const home = buildings.find((b) => b.complete && b.def.trains?.includes(leaderDef.id) && b.queue.length === 0);
+      if (home) g.enqueue(home, 'unit', leaderDef.id);
+    }
+
     // --- towers: one once we have an army going, a second later; keep them loaded
     if (f.buildings.tower && count('warLodge') > 0 && g.time > 360 && count('tower') < (g.time > 720 ? 2 : 1) && p.resources.stone >= 80) this.build('tower', hall, workers, 1);
     for (const t of buildings.filter((b) => b.def.tower && b.complete)) {
       const td = t.def.tower!;
       if (t.stones < td.stoneLoad && p.resources.stone >= td.stoneLoad + 40) g.loadTower(t, 'stones');
-      if (t.spears < 2 && g.canAfford(p, g.towerSpearCost(t)) && p.resources.wood > 150) g.loadTower(t, 'spears');
+      if (t.spears < 2 && canSpend(g.towerSpearCost(t)) && p.resources.wood > 150) g.loadTower(t, 'spears');
       if (!t.garrison || !t.garrison.alive) {
         const guard = units.find((u) => u.def.maxSpears && u.order.type === 'idle' && Math.hypot(u.x - t.x, u.z - t.z) < 40);
         if (guard) g.orderGarrison(guard, t);
@@ -92,10 +116,15 @@ export class AIController {
       want.stone = 0.25;
     }
     // iron for better weapons once there is a Weapon Hut
-    if (count('warLodge') > 0 && workers.length >= 10) {
+    if (count('warLodge') > 0 && workers.length >= 10 && p.resources.iron < 150) {
       want.iron = 0.12;
       want.wood -= 0.06;
       want.stone -= 0.06;
+    }
+    // don't pile up stone we can't spend
+    if (p.resources.stone > 300) {
+      want.wood += want.stone - 0.08;
+      want.stone = 0.08;
     }
     // everyone eats: if food is running low, put more hands on it
     const eatPerMin = g.foodUpkeepPerMinute(p);
@@ -119,8 +148,8 @@ export class AIController {
 
     // rebalance: move one gatherer per think from a resource we have plenty of
     // to one we're short on (food counts as short when it won't last a minute)
-    const short = (['food', 'wood', 'stone'] as ResourceType[]).find((t) => (t === 'food' ? p.resources.food < eatPerMin : p.resources[t] < 60));
-    const rich = (['food', 'wood', 'stone', 'iron'] as ResourceType[]).filter((t) => t !== short && p.resources[t] > 300 && assigned[t] > 0);
+    const short = (['food', 'wood', 'stone'] as ResourceType[]).find((t) => (t === 'food' ? p.resources.food < eatPerMin : p.resources[t] < 100));
+    const rich = (['food', 'wood', 'stone', 'iron'] as ResourceType[]).filter((t) => t !== short && p.resources[t] > 180 && assigned[t] > 0);
     if (short && rich.length) {
       const w = workers.find((u) => u.order.type === 'gather' && rich.includes(u.order.node.type) && u.carryAmount === 0);
       const node = w && g.nearestNode(short, w, 60, hall);
@@ -132,7 +161,7 @@ export class AIController {
     if (lodges.length && !p.upgrades.has('flintTips') && queued('flintTips') === 0 && army.length >= 4 && p.resources.stone >= 160) {
       g.enqueue(lodges[0], 'upgrade', 'flintTips');
     }
-    if (lodges.length && f.upgrades.ironTips && !p.upgrades.has('ironTips') && queued('ironTips') === 0 && army.length >= 6 && g.canAfford(p, f.upgrades.ironTips.cost)) {
+    if (lodges.length && f.upgrades.ironTips && !p.upgrades.has('ironTips') && queued('ironTips') === 0 && army.length >= 6 && canSpend(f.upgrades.ironTips.cost)) {
       g.enqueue(lodges[lodges.length - 1], 'upgrade', 'ironTips');
     }
     // every third spear warrior keeps the spear and fights in melee, the rest throw
@@ -152,7 +181,7 @@ export class AIController {
       const spare = workers.length - arming.length - (underAttack ? 4 : minWorkers);
       let budget = Math.min(spare, 2 - arming.length, into === carrierDef ? 1 : targetArmy - warriors.length);
       // pay later on arrival, so only send as many as we can afford right now
-      while (budget > 0 && g.canAfford(p, scaleCost(into.cost, arming.length + 1))) {
+      while (budget > 0 && canSpend(scaleCost(into.cost, arming.length + 1))) {
         const pick = workers
           .filter((u) => u.order.type !== 'build' && u.order.type !== 'arm')
           // prefer empty-handed gatherers close to the hut
@@ -237,5 +266,11 @@ export class AIController {
 function scaleCost(c: Cost, n: number): Cost {
   const out: Cost = {};
   for (const k of Object.keys(c) as ResourceType[]) out[k] = (c[k] ?? 0) * n;
+  return out;
+}
+
+function addCost(a: Cost, b: Cost): Cost {
+  const out: Cost = { ...a };
+  for (const k of Object.keys(b) as ResourceType[]) out[k] = (out[k] ?? 0) + (b[k] ?? 0);
   return out;
 }

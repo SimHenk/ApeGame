@@ -274,7 +274,7 @@ export class Hud {
           hotkey: def.hotkey,
           cost: def.cost,
           tip: `${def.description} HP ${def.hp}, damage ${def.damage}${def.projectile ? ', ranged' : ''}.`,
-          enabled: g.canAfford(p, def.cost) && b.queue.length < 5,
+          enabled: g.canAfford(p, def.cost) && b.queue.length < 5 && !(def.unique && g.hasUnique(p, id)),
           run: () => {
             const err = g.enqueue(b, 'unit', id);
             if (err) this.toast(err);
@@ -350,7 +350,7 @@ export class Hud {
           hotkey: def.hotkey,
           cost: def.cost,
           tip: def.description,
-          enabled: !busy && g.canAfford(p, def.cost),
+          enabled: !busy && g.canAfford(p, def.cost) && (!def.requires || p.upgrades.has(def.requires)),
           run: () => {
             const err = g.enqueue(b, 'upgrade', id);
             if (err) this.toast(err);

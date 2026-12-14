@@ -48,6 +48,8 @@ export interface UnitDef {
   maxSpears?: number;
   /** Spear Carrier: how many spears fit in the bag to hand out. */
   spearBag?: number;
+  /** Only one alive (or in training) at a time, e.g. the Leader. */
+  unique?: boolean;
   /** Hotkey for the "make this unit" button shown on the units it's made from. */
   armHotkey?: string;
   /** Price of one new spear at the Weapon Hut. */
@@ -69,8 +71,12 @@ export interface UpgradeDef {
   cost: Cost;
   researchTime: number;
   /** Extra damage given to the listed units. */
-  damageBonus: number;
-  affects: string[];
+  damageBonus?: number;
+  affects?: string[];
+  /** Gathering speed bonus for all gatherers, e.g. { wood: 0.4 } = 40% faster. */
+  gatherBonus?: Partial<Record<ResourceType, number>>;
+  /** Another upgrade that must be researched first. */
+  requires?: string;
   hotkey: string;
 }
 
