@@ -1,3 +1,4 @@
+import type { TransformNode } from '@babylonjs/core';
 import {
   Color3,
   Color4,
@@ -718,8 +719,7 @@ export class Game {
     if (spearReady && dist <= g!.def.attackRange + t.spearRangeBonus) {
       g!.spears--;
       b.attackTimer = g!.def.attackCooldown;
-      const mesh = this.meshes.arrow();
-      mesh.scaling.set(1.5, 1.5, 2.2);
+      const mesh = this.meshes.spear();
       mesh.position.set(b.x, y, b.z);
       this.projectiles.push({ mesh, x: b.x, y, z: b.z, target, damage: g!.def.damage, speed: 16, attacker: b });
       return;
@@ -727,8 +727,7 @@ export class Game {
     if (b.stones > 0 && dist <= t.stoneRange) {
       b.stones--;
       b.attackTimer = t.stoneCooldown;
-      const mesh = this.meshes.arrow();
-      mesh.scaling.set(5, 5, 0.35); // placeholder: a chunky rock
+      const mesh = this.meshes.stone();
       mesh.position.set(b.x, y, b.z);
       this.projectiles.push({ mesh, x: b.x, y, z: b.z, target, damage: t.stoneDamage, speed: 13, attacker: b });
     }
@@ -1193,8 +1192,7 @@ export class Game {
     if (w.projectile) {
       if (u.def.maxSpears) u.spears--; // the spear is gone once thrown
       // a thrown spear: a long, thick arrow, a bit slower
-      const mesh = this.meshes.arrow();
-      mesh.scaling.set(1.5, 1.5, 2.2);
+      const mesh = this.meshes.spear();
       const y = this.map.heightAt(u.x, u.z) + 1.5;
       mesh.position.set(u.x, y, u.z);
       this.projectiles.push({ mesh, x: u.x, y, z: u.z, target: t, damage: dmg, speed: 16, attacker: u });
@@ -1451,6 +1449,10 @@ export class Game {
 
   private updateBuildingVisual(b: Building) {
     b.root.scaling.y = b.complete ? 1 : 0.15 + 0.85 * b.progress;
+    // tower: show the lookout on the deck and the stone pile
+    const look = b.root.metadata as { guard?: TransformNode; pile?: TransformNode } | null;
+    look?.guard?.setEnabled(!!b.garrison && b.complete);
+    look?.pile?.setEnabled(b.stones > 0 && b.complete);
     b.ring.isVisible = b.selected;
     const showBar = b.selected || b.hp < b.maxHp;
     b.hpBar.root.setEnabled(showBar);
