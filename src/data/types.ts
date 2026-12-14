@@ -23,6 +23,15 @@ export interface UnitDef {
   projectile?: boolean;
   canGather?: boolean;
   canBuild?: boolean;
+  /** Fighting unit: auto-attacks enemies nearby and counts as army. */
+  warrior?: boolean;
+  /**
+   * If set, this unit is not trained but made by arming an existing unit of
+   * the given id at a building that lists it in `arms`.
+   */
+  armedFrom?: string;
+  /** Seconds a unit stands at the building while being armed. */
+  armTime?: number;
   carryCapacity?: number;
   gatherTime?: number; // seconds per resource unit
   look: UnitLook;
@@ -53,6 +62,8 @@ export interface BuildingDef {
   size: number;
   trains?: string[];
   researches?: string[];
+  /** Units this building can arm existing units into (see UnitDef.armedFrom). */
+  arms?: string[];
   dropOff?: boolean;
   popProvided?: number;
   /** Passive income, e.g. farms. */

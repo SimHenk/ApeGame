@@ -1,18 +1,17 @@
 import type { Building, Entity, Player, Unit } from './entities';
 import type { Game } from './Game';
 import type { Point } from './Grid';
-import type { ResourceType } from '../data/types';
+import type { Cost, ResourceType } from '../data/types';
 
 /**
- * A simple computer opponent: grows its economy, builds a war lodge,
- * trains an army and attacks in growing waves. Defends its base when hit.
+ * A simple computer opponent: grows its economy, builds a Weapon Hut,
+ * arms gatherers into warriors and attacks in growing waves. Defends its base when hit.
  */
 export class AIController {
   private timer = 0;
   private nextAttackAt = 300;
   private waveSize = 5;
   private lastThreat: { pos: Point; time: number } | null = null;
-  private soldierToggle = 0;
 
   constructor(
     private game: Game,
@@ -39,8 +38,8 @@ export class AIController {
     const f = p.faction;
     const units = g.unitsOf(p);
     const buildings = g.buildingsOf(p);
-    const workers = units.filter((u) => u.def.canGather);
-    const army = units.filter((u) => !u.def.canGather);
+    const workers = units.filter((u) => !u.def.warrior);
+    const army = units.filter((u) => u.def.warrior);
     const hall = buildings.find((b) => b.def.id === f.mainBuilding) ?? buildings[0];
     if (!hall) return;
     const count = (id: string) => buildings.filter((b) => b.def.id === id).length;
@@ -51,17 +50,18 @@ export class AIController {
     const unfinishedHut = buildings.some((b) => b.def.id === 'hut' && !b.complete);
     if (popFree <= 2 && !unfinishedHut && g.popCap(p) < 200) this.build('hut', hall, workers, 1);
 
-    // --- workers
+    // --- workers: everyone starts as a gatherer, warriors are made from them,
+    // so keep training gatherers past what the economy needs
     const targetWorkers = g.time < 300 ? 14 : 18;
+    const targetArmy = g.time < 300 ? 4 : g.time < 600 ? 10 : 20;
     for (const b of buildings) {
       if (!b.complete || !b.def.trains?.includes(f.worker)) continue;
-      if (b.queue.length === 0 && workers.length + queued(f.worker) < targetWorkers) g.enqueue(b, 'unit', f.worker);
+      if (b.queue.length === 0 && workers.length + army.length + queued(f.worker) < targetWorkers + targetArmy) g.enqueue(b, 'unit', f.worker);
     }
 
     // --- build order
     if (workers.length >= 6 && count('farm') < Math.min(3, Math.floor(workers.length / 4))) this.build('farm', hall, workers, 1);
     if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
-    if (g.time > 480 && count('warLodge') < 2 && workers.length >= 12) this.build('warLodge', hall, workers, 2);
 
     // --- send idle workers to gather what we need most
     const assigned: Record<ResourceType, number> = { wood: 0, stone: 0, food: 0 };
@@ -96,11 +96,26 @@ export class AIController {
       g.enqueue(lodges[0], 'upgrade', 'flintTips');
     }
 
-    // --- army
-    for (const l of lodges) {
-      if (l.queue.length >= 2 || popFree <= 0) continue;
-      const pick = this.soldierToggle++ % 3 === 2 ? 'archer' : 'spearman';
-      if (g.canAfford(p, f.units[pick].cost)) g.enqueue(l, 'unit', pick);
+    // --- army: arm spare gatherers at the Weapon Hut, a couple at a time
+    const warriorDefs = Object.values(f.units).filter((d) => d.armedFrom === f.worker && d.warrior);
+    if (lodges.length && warriorDefs.length) {
+      const into = warriorDefs[0];
+      const arming = workers.filter((u) => u.order.type === 'arm');
+      const minWorkers = g.time < 300 ? 8 : 12;
+      const underAttack = !!this.lastThreat && g.time - this.lastThreat.time < 10;
+      const spare = workers.length - arming.length - (underAttack ? 4 : minWorkers);
+      let budget = Math.min(spare, 2 - arming.length, targetArmy - army.length);
+      // pay later on arrival, so only send as many as we can afford right now
+      while (budget > 0 && g.canAfford(p, scaleCost(into.cost, arming.length + 1))) {
+        const pick = workers
+          .filter((u) => u.order.type !== 'build' && u.order.type !== 'arm')
+          // prefer empty-handed gatherers close to the hut
+          .sort((a, b) => lodges[0].edgeDistance(a) + a.carryAmount * 3 - (lodges[0].edgeDistance(b) + b.carryAmount * 3))[0];
+        if (!pick) break;
+        g.orderArm([pick], into.id);
+        arming.push(pick);
+        budget--;
+      }
     }
 
     // --- defend
@@ -169,4 +184,10 @@ export class AIController {
     if (free.length === 0) return;
     g.placeBuilding(p, defId, spot[0], spot[1], free);
   }
+}
+
+function scaleCost(c: Cost, n: number): Cost {
+  const out: Cost = {};
+  for (const k of Object.keys(c) as ResourceType[]) out[k] = (c[k] ?? 0) * n;
+  return out;
 }

@@ -263,7 +263,7 @@ export class Controls {
   private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
     const units = this.unitsOnScreen(x0, y0, x1, y1);
     // prefer soldiers when the box has both soldiers and gatherers
-    const army = units.filter((u) => !u.def.canGather);
+    const army = units.filter((u) => u.def.warrior);
     this.select(army.length && army.length < units.length ? army : units, add);
   }
 
@@ -279,7 +279,7 @@ export class Controls {
       return;
     }
     const b = sel[0];
-    if (b instanceof Building && b.owner === this.game.human && b.def.trains?.length) {
+    if (b instanceof Building && b.owner === this.game.human && (b.def.trains?.length || b.def.arms?.length)) {
       b.rally = pick.point;
       b.rallyNode = pick.node;
       this.marker(pick.point, '#7dd3ff');
@@ -288,10 +288,7 @@ export class Controls {
   }
 
   stopSelected() {
-    for (const u of this.selectedUnits()) {
-      u.order = { type: 'idle' };
-      u.path = [];
-    }
+    this.game.orderStop(this.selectedUnits());
   }
 
   setAttackMove(on: boolean) {

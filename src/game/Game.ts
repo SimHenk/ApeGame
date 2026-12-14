@@ -140,12 +140,21 @@ export class Game {
     u.x = at.x;
     u.z = at.z;
     u.lastPos = { x: at.x, z: at.z };
-    const parts = this.meshes.unit(def.look, owner.color);
+    u.facing = Math.atan2(this.map.size / 2 - at.x, this.map.size / 2 - at.z);
+    this.buildUnitVisual(u);
+    this.units.push(u);
+    this.syncUnitVisual(u, 0);
+    return u;
+  }
+
+  /** (Re)create a unit's model, selection ring and health bar from its def. */
+  private buildUnitVisual(u: Unit) {
+    const parts = this.meshes.unit(u.def.look, u.owner.color);
     u.root = parts.root;
     u.body = parts.body;
     u.tool = parts.tool;
     u.carryMesh = parts.carry;
-    u.ring = this.meshes.ring(0.6, owner === this.human ? '#7dff7d' : '#ff6b6b');
+    u.ring = this.meshes.ring(0.6, u.owner === this.human ? '#7dff7d' : '#ff6b6b');
     u.ring.parent = u.root;
     u.ring.isVisible = false;
     const bar = this.meshes.healthBar(0.9);
@@ -153,11 +162,27 @@ export class Game {
     bar.root.position.y = 2.1;
     bar.root.setEnabled(false);
     u.hpBar = bar;
-    u.facing = Math.atan2(this.map.size / 2 - at.x, this.map.size / 2 - at.z);
+    u.root.rotation.y = u.facing;
     this.tagMeshes(u);
-    this.units.push(u);
+  }
+
+  /** Turn a unit into another unit type in place (e.g. gatherer -> Spear Thrower). */
+  convertUnit(u: Unit, def: UnitDef) {
+    const ratio = u.hp / u.maxHp;
+    const facing = u.root.rotation.y;
+    u.root.dispose();
+    u.def = def;
+    u.maxHp = def.hp;
+    u.hp = Math.max(1, Math.round(def.hp * ratio));
+    u.attackTimer = 0;
+    this.buildUnitVisual(u);
+    u.root.rotation.y = facing;
     this.syncUnitVisual(u, 0);
-    return u;
+  }
+
+  /** Buildings of a player that can arm units into the given unit type. */
+  armingBuildings(p: Player, into: string) {
+    return this.buildings.filter((b) => b.owner === p && b.alive && b.complete && b.def.arms?.includes(into));
   }
 
   createBuilding(owner: Player, def: BuildingDef, cx: number, cz: number, complete: boolean): Building {
@@ -310,12 +335,22 @@ export class Game {
 
   // ---------------------------------------------------------------- orders
   private setOrder(u: Unit, order: Order) {
+    this.refundArming(u);
     u.order = order;
     u.path = [];
     u.pathGoal = null;
     u.workTimer = 0;
     u.resumeMove = null;
     u.autoTarget = false;
+  }
+
+  /** Give back the weapon cost if a unit is pulled away mid-arming. */
+  private refundArming(u: Unit) {
+    const o = u.order;
+    if (o.type !== 'arm' || !o.paid) return;
+    o.paid = false;
+    const def = u.owner.faction.units[o.into];
+    if (def) this.refund(u.owner, def.cost);
   }
 
   orderMove(units: Unit[], target: Point, attackMove = false) {
@@ -343,6 +378,37 @@ export class Game {
 
   orderBuild(units: Unit[], b: Building) {
     for (const u of units) if (u.def.canBuild) this.setOrder(u, { type: 'build', building: b });
+  }
+
+  /**
+   * Send units to the nearest building that can arm them into `into`.
+   * They pay when they arrive. Returns how many units were sent.
+   */
+  orderArm(units: Unit[], into: string, at?: Building): number {
+    let sent = 0;
+    for (const u of units) {
+      const def = u.owner.faction.units[into];
+      if (!def || def.armedFrom !== u.def.id) continue;
+      let b = at && at.alive && at.complete && at.def.arms?.includes(into) ? at : null;
+      if (!b) {
+        let bestD = Infinity;
+        for (const x of this.armingBuildings(u.owner, into)) {
+          const d = x.edgeDistance(u);
+          if (d < bestD) {
+            bestD = d;
+            b = x;
+          }
+        }
+      }
+      if (!b) continue;
+      this.setOrder(u, { type: 'arm', building: b, into, paid: false });
+      sent++;
+    }
+    return sent;
+  }
+
+  orderStop(units: Unit[]) {
+    for (const u of units) this.setOrder(u, { type: 'idle' });
   }
 
   orderReturn(units: Unit[]) {
@@ -419,7 +485,7 @@ export class Game {
       if (!e.alive || e.owner === u.owner) continue;
       const d = e.edgeDistance(u);
       if (d > range) continue;
-      const score = d + (e.def.canGather ? 4 : 0);
+      const score = d + (e.def.warrior ? 0 : 4);
       if (score < bestScore) {
         bestScore = score;
         best = e;
@@ -457,7 +523,7 @@ export class Game {
   }
 
   private isMilitary(u: Unit) {
-    return !u.def.canGather;
+    return !!u.def.warrior;
   }
 
   private updateUnit(u: Unit, dt: number) {
@@ -596,6 +662,39 @@ export class Game {
         }
         break;
       }
+      case 'arm': {
+        const b = o.building;
+        const def = u.owner.faction.units[o.into];
+        if (!b.alive || !b.complete || !def) {
+          this.setOrder(u, { type: 'idle' });
+          break;
+        }
+        if (b.edgeDistance(u) - u.radius > 0.7) {
+          this.moveTowards(u, b, dt, 0);
+          break;
+        }
+        u.path = [];
+        u.facing = Math.atan2(b.x - u.x, b.z - u.z);
+        if (!o.paid) {
+          if (!this.canAfford(u.owner, def.cost)) {
+            if (u.owner === this.human) this.message(`Not enough ${this.missing(u.owner, def.cost)} to make a ${def.name}`);
+            this.setOrder(u, { type: 'idle' });
+            break;
+          }
+          this.pay(u.owner, def.cost);
+          o.paid = true;
+        }
+        u.action = 'work';
+        u.workTimer += dt;
+        if (u.workTimer >= (def.armTime ?? 3)) {
+          o.paid = false; // spent
+          this.convertUnit(u, def);
+          this.setOrder(u, { type: 'idle' });
+          if (u.owner === this.human) this.message(`${def.name} ready`);
+          this.sendToRally(u, b);
+        }
+        break;
+      }
       case 'build': {
         const b = o.building;
         if (!b.alive || b.complete) {
@@ -684,10 +783,12 @@ export class Game {
   private attack(u: Unit, t: Entity) {
     const dmg = this.unitDamage(u);
     if (u.def.projectile) {
+      // a thrown spear: a long, thick arrow, a bit slower
       const mesh = this.meshes.arrow();
-      const y = this.map.heightAt(u.x, u.z) + 1.2;
+      mesh.scaling.set(1.5, 1.5, 2.2);
+      const y = this.map.heightAt(u.x, u.z) + 1.5;
       mesh.position.set(u.x, y, u.z);
-      this.projectiles.push({ mesh, x: u.x, y, z: u.z, target: t, damage: dmg, speed: 22, attacker: u });
+      this.projectiles.push({ mesh, x: u.x, y, z: u.z, target: t, damage: dmg, speed: 16, attacker: u });
     } else {
       this.damage(t, dmg, u);
     }
@@ -695,9 +796,7 @@ export class Game {
 
   damage(t: Entity, amount: number, attacker: Unit) {
     if (!t.alive) return;
-    // buildings take reduced damage from arrows
-    let dmg = Math.max(1, amount - t.armor);
-    if (t instanceof Building && attacker.def.projectile) dmg *= 0.5;
+    const dmg = Math.max(1, amount - t.armor);
     t.hp -= dmg;
     t.lastDamagedAt = this.time;
     if (t.owner === this.human && this.time - this.lastAttackWarning > 20) {
@@ -706,7 +805,8 @@ export class Game {
     }
     if (t instanceof Unit && attacker.alive) {
       // fight back if not busy with a direct order
-      if (this.isMilitary(t) && (t.order.type === 'idle' || (t.order.type === 'move' && t.order.attackMove))) {
+      const busyWorking = t.order.type === 'gather' || t.order.type === 'return';
+      if (this.isMilitary(t) && (t.order.type === 'idle' || busyWorking || (t.order.type === 'move' && t.order.attackMove))) {
         const resume = t.order.type === 'move' ? { x: t.order.x, z: t.order.z } : null;
         this.setOrder(t, { type: 'attack', target: attacker });
         t.resumeMove = resume;
@@ -720,6 +820,7 @@ export class Game {
 
   kill(e: Entity) {
     if (!e.alive) return;
+    if (e instanceof Unit) this.refundArming(e);
     e.alive = false;
     e.hp = 0;
     if (e instanceof Building) {
