@@ -43,7 +43,24 @@ export class AIController {
     const warriors = units.filter((u) => u.def.warrior);
     // spear throwers without a spear (or sitting in a tower) stay out of attacks
     const army = warriors.filter((u) => (!u.def.maxSpears || u.spears > 0) && u.order.type !== 'garrison');
-    const hall = buildings.find((b) => b.def.id === f.mainBuilding) ?? buildings[0];
+    // --- first thing: build (or rebuild) the Campfire Hall
+    const mainHall = buildings.find((b) => b.def.id === f.mainBuilding);
+    if (!mainHall) {
+      const def = f.buildings[f.mainBuilding];
+      const builders = workers.filter((w) => w.def.canBuild);
+      if (builders.length && g.canAfford(p, def.cost)) {
+        // at our spawn spot if we never had a base, else where the old base was
+        const near = buildings[0] ?? g.spawnSpot(p);
+        const spot = g.findBuildSpot(def, near, 30, buildings.length ? Math.ceil(def.size / 2 + 4) : 0);
+        if (spot) g.placeBuilding(p, f.mainBuilding, spot[0], spot[1], builders);
+      }
+      if (!buildings.length) return;
+    } else if (!mainHall.complete) {
+      // everyone helps until the hall stands: there is nowhere to bring resources yet
+      for (const w of workers) if (w.def.canBuild && w.order.type !== 'build') g.orderBuild([w], mainHall);
+      return;
+    }
+    const hall = mainHall ?? buildings[0];
     if (!hall) return;
     const count = (id: string) => buildings.filter((b) => b.def.id === id).length;
     const queued = (id: string) => buildings.reduce((n, b) => n + b.queue.filter((q) => q.id === id).length, 0);
@@ -69,6 +86,10 @@ export class AIController {
     // --- build order
     if (workers.length >= 6 && count('farm') < Math.min(3, Math.floor(workers.length / 4))) this.build('farm', hall, workers, 1);
     if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
+
+    // --- storage: build a Storehouse when something is close to full
+    const cap = g.storageCap(p);
+    if (f.buildings.storehouse && count('storehouse') < 3 && (['wood', 'stone', 'food', 'iron'] as ResourceType[]).some((r) => p.resources[r] > cap - 80)) this.build('storehouse', hall, workers, 1);
 
     // --- tool maker and its gathering upgrades, once the economy is going
     if (f.buildings.toolMaker && workers.length >= 10 && g.time > 240 && count('toolMaker') < 1) this.build('toolMaker', hall, workers, 1);

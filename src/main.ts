@@ -62,7 +62,9 @@ function start(factionId: string) {
     el.querySelector('.again')!.addEventListener('click', () => showMenu());
   });
 
-  hud.toast('Gather wood, stone and food. Destroy the red tribe!');
+  hud.toast('Your tribe has no home yet. Pick a good spot and build a Campfire Hall (Q)!');
+  // start with the whole tribe selected, ready to build
+  controls.select(game.unitsOf(game.human));
   if (!localStorage.getItem('apegame.helpSeen')) {
     hud.showHelp();
     localStorage.setItem('apegame.helpSeen', '1');
