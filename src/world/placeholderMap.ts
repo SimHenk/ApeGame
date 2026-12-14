@@ -23,7 +23,7 @@ function mulberry32(seed: number) {
   };
 }
 
-const AMOUNTS: Record<MapResourceKind, number> = { tree: 120, rock: 300, berry: 150, animal: 200 };
+const AMOUNTS: Record<MapResourceKind, number> = { tree: 120, rock: 300, berry: 150, animal: 200, iron: 200 };
 
 export function generatePlaceholderMap(seed = 1): MapData {
   const size = 160;

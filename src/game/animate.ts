@@ -127,7 +127,7 @@ function activityOf(u: Unit): Activity {
     const o = u.order;
     if (o.type === 'gather') {
       const t = o.node.data.type;
-      return t === 'rock' ? 'mine' : t === 'berry' ? 'pick' : 'chop';
+      return t === 'rock' || t === 'iron' ? 'mine' : t === 'berry' ? 'pick' : 'chop';
     }
     return 'build';
   }

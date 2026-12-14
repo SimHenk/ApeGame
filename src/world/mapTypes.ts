@@ -5,7 +5,7 @@ import type { Mesh, Scene } from '@babylonjs/core';
  * separate branch; anything matching this interface can be plugged in.
  * Coordinates: Y-up, x and z run from 0 to `size`, one cell = `cellSize` meters.
  */
-export type MapResourceKind = 'tree' | 'rock' | 'berry' | 'animal';
+export type MapResourceKind = 'tree' | 'rock' | 'berry' | 'animal' | 'iron';
 
 export interface MapResourceData {
   id: string | number;

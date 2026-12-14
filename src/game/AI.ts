@@ -64,30 +64,52 @@ export class AIController {
     if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
 
     // --- send idle workers to gather what we need most
-    const assigned: Record<ResourceType, number> = { wood: 0, stone: 0, food: 0 };
+    const assigned: Record<ResourceType, number> = { wood: 0, stone: 0, food: 0, iron: 0 };
     for (const w of workers) {
       const o = w.order;
       if (o.type === 'gather') assigned[o.node.type]++;
       else if (o.type === 'return' && o.resumeType) assigned[o.resumeType]++;
     }
-    const want: Record<ResourceType, number> = { wood: 0.45, stone: 0.2, food: 0.35 };
+    const want: Record<ResourceType, number> = { wood: 0.42, stone: 0.18, food: 0.4, iron: 0 };
     if (count('farm') >= 2) {
-      want.food = 0.25;
-      want.wood = 0.5;
+      want.food = 0.3;
+      want.wood = 0.45;
       want.stone = 0.25;
+    }
+    // iron for better weapons once there is a Weapon Hut
+    if (count('warLodge') > 0 && workers.length >= 10) {
+      want.iron = 0.12;
+      want.wood -= 0.06;
+      want.stone -= 0.06;
+    }
+    // everyone eats: if food is running low, put more hands on it
+    const eatPerMin = g.foodUpkeepPerMinute(p);
+    if (p.resources.food < eatPerMin) {
+      want.food += 0.2;
+      want.wood -= 0.2;
     }
     for (const w of workers) {
       if (w.order.type !== 'idle') continue;
       const total = Math.max(1, workers.length);
-      const types = (['wood', 'food', 'stone'] as ResourceType[]).sort((a, b) => assigned[a] / total - want[a] - (assigned[b] / total - want[b]));
+      const types = (['food', 'wood', 'stone', 'iron'] as ResourceType[]).filter((t) => want[t] > 0).sort((a, b) => assigned[a] / total - want[a] - (assigned[b] / total - want[b]));
       for (const t of types) {
-        const node = g.nearestNode(t, w, 60, hall);
+        const node = g.nearestNode(t, w, t === 'iron' ? 260 : 60, hall);
         if (node) {
           g.orderGather([w], node);
           assigned[t]++;
           break;
         }
       }
+    }
+
+    // rebalance: move one gatherer per think from a resource we have plenty of
+    // to one we're short on (food counts as short when it won't last a minute)
+    const short = (['food', 'wood', 'stone'] as ResourceType[]).find((t) => (t === 'food' ? p.resources.food < eatPerMin : p.resources[t] < 60));
+    const rich = (['food', 'wood', 'stone', 'iron'] as ResourceType[]).filter((t) => t !== short && p.resources[t] > 300 && assigned[t] > 0);
+    if (short && rich.length) {
+      const w = workers.find((u) => u.order.type === 'gather' && rich.includes(u.order.node.type) && u.carryAmount === 0);
+      const node = w && g.nearestNode(short, w, 60, hall);
+      if (w && node) g.orderGather([w], node);
     }
 
     // --- research

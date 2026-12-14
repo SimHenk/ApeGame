@@ -137,6 +137,7 @@ export const KIND_TO_RESOURCE: Record<MapResourceKind, ResourceType> = {
   rock: 'stone',
   berry: 'food',
   animal: 'food',
+  iron: 'iron',
 };
 
 export class ResourceNode {

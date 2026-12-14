@@ -1,5 +1,7 @@
-export type ResourceType = 'wood' | 'stone' | 'food';
-export const RESOURCE_TYPES: ResourceType[] = ['wood', 'stone', 'food'];
+export type ResourceType = 'wood' | 'stone' | 'food' | 'iron';
+export const RESOURCE_TYPES: ResourceType[] = ['wood', 'stone', 'food', 'iron'];
+/** Some resources are harder to work: gather time is multiplied by this. */
+export const GATHER_EFFORT: Record<ResourceType, number> = { wood: 1, stone: 1, food: 1, iron: 1.6 };
 export type Cost = Partial<Record<ResourceType, number>>;
 
 /** Simple description of how a unit looks, built from primitive shapes. */
@@ -86,4 +88,6 @@ export interface FactionDef {
   buildMenu: string[];
   startUnits: string[];
   startResources: Record<ResourceType, number>;
+  /** Every `interval` seconds each unit eats `food` (times its pop). */
+  upkeep?: { food: number; interval: number; starveDamage: number };
 }

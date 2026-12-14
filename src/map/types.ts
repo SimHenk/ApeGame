@@ -5,14 +5,15 @@
  * (origin at a corner), 1 world unit ~ 1 meter, cellSize 1.
  */
 
-export type ResourceKind = 'tree' | 'rock' | 'berry' | 'animal';
+export type ResourceKind = 'tree' | 'rock' | 'berry' | 'animal' | 'iron';
 
 /** What a resource gives when gathered. */
-export const RESOURCE_YIELD: Record<ResourceKind, 'wood' | 'stone' | 'food'> = {
+export const RESOURCE_YIELD: Record<ResourceKind, 'wood' | 'stone' | 'food' | 'iron'> = {
   tree: 'wood',
   rock: 'stone',
   berry: 'food',
   animal: 'food',
+  iron: 'iron',
 };
 
 export interface MapResource {

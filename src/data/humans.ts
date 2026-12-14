@@ -14,7 +14,9 @@ export const HUMANS: FactionDef = {
   worker: 'gatherer',
   buildMenu: ['hut', 'farm', 'warLodge', 'campfireHall'],
   startUnits: ['gatherer', 'gatherer', 'gatherer', 'gatherer'],
-  startResources: { wood: 200, stone: 100, food: 200 },
+  startResources: { wood: 200, stone: 100, food: 200, iron: 0 },
+  // everyone eats: 1 food per person every 12 s (5 per minute)
+  upkeep: { food: 1, interval: 12, starveDamage: 4 },
   units: {
     gatherer: {
       id: 'gatherer',
