@@ -5,7 +5,7 @@ export const GATHER_EFFORT: Record<ResourceType, number> = { wood: 1, stone: 1, 
 export type Cost = Partial<Record<ResourceType, number>>;
 
 /** Simple description of how a unit looks, built from primitive shapes. */
-export type UnitLook = 'worker' | 'spear' | 'archer';
+export type UnitLook = 'worker' | 'spear' | 'archer' | 'carrier' | 'leader';
 export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks';
 
 /** An alternative attack a unit can switch to. */
@@ -46,6 +46,10 @@ export interface UnitDef {
    * attackRange...) is the throw and uses up one spear.
    */
   maxSpears?: number;
+  /** Spear Carrier: how many spears fit in the bag to hand out. */
+  spearBag?: number;
+  /** Hotkey for the "make this unit" button shown on the units it's made from. */
+  armHotkey?: string;
   /** Price of one new spear at the Weapon Hut. */
   spearCost?: Cost;
   /** Melee stance: stab with the spear instead of throwing it. */

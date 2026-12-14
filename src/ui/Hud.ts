@@ -64,7 +64,7 @@ export class Hud {
           <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
           <li><b>Q W E R</b> use the buttons in the command panel</li>
           <li><b>F</b> with Spear Throwers selected: switch between throwing (one-shot, spear is lost) and melee (keeps the spear)</li>
-          <li><b>D</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers</li>
+          <li><b>D</b> / <b>C</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers / Spear Carriers</li>
           <li><b>Drag a box</b> around units to select them all</li>
           <li><b>Ctrl + 1–9</b> make a group, <b>Shift + 1–9</b> add to it, <b>1–9</b> select it (twice: jump there). Or use the group bar above the minimap</li>
           <li><b>Arrow keys</b>, screen edge or <b>middle mouse drag</b>: move the camera. <b>Wheel</b>: zoom</li>
@@ -232,7 +232,7 @@ export class Hud {
         const hutName = Object.values(f.buildings).find((b) => b.arms?.includes(into.id))?.name ?? 'weapon building';
         out.push({
           label: `Make ${into.name}`,
-          hotkey: 'D',
+          hotkey: into.armHotkey ?? 'D',
           cost: into.cost,
           tip: hasHut
             ? `Walk to the ${hutName} and pick up weapons. Cost is per unit. ${into.description}`
@@ -401,7 +401,9 @@ export class Hud {
       const doing = describeOrder(e);
       const weaponText = e.def.maxSpears
         ? ` &nbsp; 🗡️ ${e.spears}/${e.def.maxSpears} spear${e.def.maxSpears > 1 ? 's' : ''} · ${w.style === 'throw' ? 'throwing' : w.style === 'stab' ? 'melee' : 'no spear!'}`
-        : '';
+        : e.def.spearBag
+          ? ` &nbsp; 🎒 ${e.spears}/${e.def.spearBag} spears`
+          : '';
       this.info = `<div class="title" style="color:${e.owner.color}">${e.def.name}${own ? '' : ' (enemy)'}</div>${hp}
         <div class="stats">⚔️ ${w.damage} &nbsp; 🛡️ ${e.def.armor} &nbsp; 🎯 ${w.range > 2 ? w.range : 'melee'}${weaponText}</div>
         <div class="desc">${own ? doing : e.def.description}</div>
@@ -559,5 +561,7 @@ function describeOrder(u: Unit): string {
     case 'arm':
       if (o.into === u.def.id) return o.paid ? 'Getting a new spear' : `Walking to the ${o.building.def.name} for a new spear`;
       return o.paid ? `Getting armed at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for weapons`;
+    case 'resupply':
+      return 'Bringing spears to a Spear Thrower';
   }
 }

@@ -88,7 +88,9 @@ export class MeshFactory {
     const skin = '#d4a072';
     const hide = '#9a6a3c';
     const hair = '#3b2616';
-    const warrior = look !== 'worker';
+    const warrior = look === 'spear' || look === 'archer' || look === 'leader';
+    // placeholder until the real model: Leader is a big warrior, Carrier a worker with a bag
+    if (look === 'leader') root.scaling.scaleInPlace(1.3);
 
     // legs: pivot at the hip, short and stubby with big flat feet
     const legs: TransformNode[] = [];
@@ -181,6 +183,16 @@ export class MeshFactory {
         const back = this.part(MeshBuilder.CreateCylinder('backspear', { height: 1.3, diameter: 0.04, tessellation: 4 }, s), backSpears, '#7a5534', new Vector3(dx, 1.05, -0.3), 'bark');
         back.rotation.z = 0.5 + dx * 2;
         back.rotation.x = -0.15;
+      }
+    }
+
+    if (look === 'carrier') {
+      // placeholder: a big hide bag full of spears on the back
+      const bag = this.part(MeshBuilder.CreateSphere('bag', { diameter: 0.6, segments: 5 }, s), body, '#7a5232', new Vector3(0, 1.0, -0.32), 'fur');
+      bag.scaling.set(1, 1.2, 0.7);
+      for (let i = 0; i < 5; i++) {
+        const sp = this.part(MeshBuilder.CreateCylinder('bagspear', { height: 1.4, diameter: 0.04, tessellation: 4 }, s), body, '#7a5534', new Vector3(-0.16 + i * 0.08, 1.45, -0.34), 'bark');
+        sp.rotation.x = -0.12;
       }
     }
 

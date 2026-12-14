@@ -50,7 +50,9 @@ export type Order =
   | { type: 'return'; resume?: ResourceNode; resumeType?: ResourceType; resumeAt?: Point }
   | { type: 'build'; building: Building }
   /** walk to a building (e.g. Weapon Hut) and get turned into another unit */
-  | { type: 'arm'; building: Building; into: string; paid: boolean; cost?: Cost };
+  | { type: 'arm'; building: Building; into: string; paid: boolean; cost?: Cost }
+  /** Spear Carrier walks to a spear unit and hands over spears */
+  | { type: 'resupply'; target: Unit; resume: Point | null };
 
 export class Unit extends Entity {
   readonly kind = 'unit';
