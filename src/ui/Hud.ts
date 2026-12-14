@@ -1,0 +1,418 @@
+import type { Cost, ResourceType } from '../data/types';
+import { RESOURCE_TYPES } from '../data/types';
+import { Building, Unit } from '../game/entities';
+import type { Controls } from '../game/Controls';
+import type { Game } from '../game/Game';
+
+interface Command {
+  label: string;
+  hotkey: string;
+  cost?: Cost;
+  tip: string;
+  enabled: boolean;
+  run: () => void;
+}
+
+const ICON: Record<ResourceType, string> = { wood: '🪵', stone: '🪨', food: '🍖' };
+
+/** The on-screen panels: resources, minimap, selection info and command buttons. */
+export class Hud {
+  private root: HTMLElement;
+  private resEls = {} as Record<ResourceType | 'pop' | 'time', HTMLElement>;
+  private infoEl: HTMLElement;
+  private cmdEl: HTMLElement;
+  private toastEl: HTMLElement;
+  private tipEl: HTMLElement;
+  private minimap: HTMLCanvasElement;
+  private terrain: HTMLCanvasElement;
+  private commands: Command[] = [];
+  private cmdSignature = '';
+  private refreshTimer = 0;
+  private minimapTimer = 0;
+
+  constructor(
+    private game: Game,
+    private controls: Controls,
+    container: HTMLElement,
+  ) {
+    this.root = container;
+    this.root.innerHTML = `
+      <div class="topbar">
+        ${RESOURCE_TYPES.map((r) => `<div class="res" title="${r}"><span>${ICON[r]}</span><b data-res="${r}">0</b></div>`).join('')}
+        <div class="res" title="Population (build Huts for more)"><span>👥</span><b data-res="pop">0</b></div>
+        <div class="spacer"></div>
+        <div class="res time"><b data-res="time">0:00</b></div>
+        <button class="help-btn" title="Controls">?</button>
+      </div>
+      <div class="bottombar">
+        <div class="minimap-wrap"><canvas class="minimap" width="200" height="200"></canvas></div>
+        <div class="info"></div>
+        <div class="commands"></div>
+      </div>
+      <div class="toasts"></div>
+      <div class="tooltip"></div>
+      <div class="help hidden">
+        <h3>Controls</h3>
+        <ul>
+          <li><b>Left click / drag</b> select units</li>
+          <li><b>Double click</b> select all of that unit type on screen</li>
+          <li><b>Right click</b> move, gather, build, attack, or set a rally point</li>
+          <li><b>A</b> then left click: attack-move</li>
+          <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
+          <li><b>Q W E R</b> use the buttons in the command panel</li>
+          <li><b>Ctrl + 1–9</b> save a group, <b>1–9</b> select it</li>
+          <li><b>Arrow keys</b>, screen edge or <b>middle mouse drag</b>: move the camera. <b>Wheel</b>: zoom</li>
+          <li><b>Space</b> jump to selection or your base</li>
+        </ul>
+        <p>Goal: destroy every building of the rival tribe.</p>
+        <button class="close-help">Got it</button>
+      </div>
+    `;
+    for (const el of this.root.querySelectorAll<HTMLElement>('[data-res]')) this.resEls[el.dataset.res as ResourceType] = el;
+    this.infoEl = this.root.querySelector('.info')!;
+    this.cmdEl = this.root.querySelector('.commands')!;
+    this.toastEl = this.root.querySelector('.toasts')!;
+    this.tipEl = this.root.querySelector('.tooltip')!;
+    this.minimap = this.root.querySelector('.minimap')!;
+    this.infoEl.addEventListener('click', (ev) => {
+      const btn = (ev.target as HTMLElement).closest<HTMLElement>('.qitem');
+      const b = this.game.selection[0];
+      if (!btn || !(b instanceof Building) || b.owner !== this.game.human) return;
+      this.game.cancelQueue(b, Number(btn.dataset.i));
+      this.refresh(true);
+    });
+    const help = this.root.querySelector('.help')!;
+    this.root.querySelector('.help-btn')!.addEventListener('click', () => help.classList.toggle('hidden'));
+    this.root.querySelector('.close-help')!.addEventListener('click', () => help.classList.add('hidden'));
+
+    this.terrain = this.renderTerrain();
+    this.setupMinimapInput();
+
+    game.on('message', (t) => this.toast(t));
+    controls.onHotkey = (k) => this.hotkey(k);
+    controls.onSelectionChange = () => this.refresh(true);
+    controls.onModeChange = () => this.refresh(true);
+    this.refresh(true);
+  }
+
+  showHelp() {
+    this.root.querySelector('.help')!.classList.remove('hidden');
+  }
+
+  update(dt: number) {
+    const p = this.game.human;
+    for (const r of RESOURCE_TYPES) this.resEls[r].textContent = String(Math.floor(p.resources[r]));
+    const used = this.game.popUsed(p);
+    const cap = this.game.popCap(p);
+    this.resEls.pop.textContent = `${used}/${cap}`;
+    this.resEls.pop.classList.toggle('warn', used >= cap);
+    const t = Math.floor(this.game.time);
+    this.resEls.time.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    this.refreshTimer -= dt;
+    if (this.refreshTimer <= 0) {
+      this.refreshTimer = 0.15;
+      this.refresh(false);
+    }
+    this.minimapTimer -= dt;
+    if (this.minimapTimer <= 0) {
+      this.minimapTimer = 0.1;
+      this.drawMinimap();
+    }
+  }
+
+  toast(text: string) {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = text;
+    this.toastEl.appendChild(el);
+    while (this.toastEl.children.length > 4) this.toastEl.firstChild!.remove();
+    setTimeout(() => el.classList.add('fade'), 2600);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  // ------------------------------------------------------------- commands
+  private hotkey(k: string): boolean {
+    const c = this.commands.find((c) => c.hotkey === k);
+    if (!c) return false;
+    if (c.enabled) c.run();
+    else if (c.cost) this.toast(`Not enough ${this.game.missing(this.game.human, c.cost)}`);
+    return true;
+  }
+
+  private buildCommands(): Command[] {
+    const g = this.game;
+    const p = g.human;
+    const f = p.faction;
+    const sel = g.selection;
+    const out: Command[] = [];
+    const units = sel.filter((e): e is Unit => e instanceof Unit && e.owner === p);
+    if (units.length) {
+      if (units.some((u) => u.def.canBuild)) {
+        for (const id of f.buildMenu) {
+          const def = f.buildings[id];
+          out.push({
+            label: def.name,
+            hotkey: def.hotkey,
+            cost: def.cost,
+            tip: def.description,
+            enabled: g.canAfford(p, def.cost),
+            run: () => this.controls.startPlacing(id),
+          });
+        }
+      }
+      out.push({ label: 'Attack-move', hotkey: 'A', tip: 'Walk to a spot and fight anything on the way.', enabled: true, run: () => this.controls.setAttackMove(true) });
+      out.push({ label: 'Stop', hotkey: 'S', tip: 'Stop what they are doing.', enabled: true, run: () => this.controls.stopSelected() });
+      return out;
+    }
+    const b = sel[0];
+    if (b instanceof Building && b.owner === p && b.complete) {
+      for (const id of b.def.trains ?? []) {
+        const def = f.units[id];
+        out.push({
+          label: def.name,
+          hotkey: def.hotkey,
+          cost: def.cost,
+          tip: `${def.description} HP ${def.hp}, damage ${def.damage}${def.projectile ? ', ranged' : ''}.`,
+          enabled: g.canAfford(p, def.cost) && b.queue.length < 5,
+          run: () => {
+            const err = g.enqueue(b, 'unit', id);
+            if (err) this.toast(err);
+            this.refresh(true);
+          },
+        });
+      }
+      for (const id of b.def.researches ?? []) {
+        const def = f.upgrades[id];
+        if (p.upgrades.has(id)) continue;
+        const busy = g.buildings.some((x) => x.owner === p && x.queue.some((q) => q.id === id));
+        out.push({
+          label: def.name,
+          hotkey: def.hotkey,
+          cost: def.cost,
+          tip: def.description,
+          enabled: !busy && g.canAfford(p, def.cost),
+          run: () => {
+            const err = g.enqueue(b, 'upgrade', id);
+            if (err) this.toast(err);
+            this.refresh(true);
+          },
+        });
+      }
+    }
+    return out;
+  }
+
+  private renderCommands() {
+    this.cmdEl.innerHTML = '';
+    for (const c of this.commands) {
+      const btn = document.createElement('button');
+      btn.className = 'cmd';
+      btn.disabled = !c.enabled;
+      btn.innerHTML = `<span class="hk">${c.hotkey}</span><span class="lbl">${c.label}</span>${c.cost ? `<span class="cost">${costText(c.cost)}</span>` : ''}`;
+      btn.addEventListener('click', () => c.run());
+      btn.addEventListener('pointerenter', () => {
+        this.tipEl.innerHTML = `<b>${c.label}</b><br>${c.tip}${c.cost ? `<br><span class="cost">${costText(c.cost)}</span>` : ''}`;
+        this.tipEl.style.display = 'block';
+        const r = btn.getBoundingClientRect();
+        this.tipEl.style.left = `${Math.min(window.innerWidth - 260, r.left)}px`;
+        this.tipEl.style.bottom = `${window.innerHeight - r.top + 8}px`;
+      });
+      btn.addEventListener('pointerleave', () => (this.tipEl.style.display = 'none'));
+      this.cmdEl.appendChild(btn);
+    }
+  }
+
+  // ------------------------------------------------------------- info panel
+  private refresh(force: boolean) {
+    const cmds = this.buildCommands();
+    const sig = cmds.map((c) => `${c.label}:${c.enabled}`).join('|') + this.controls.attackMoveMode + this.controls.isPlacing;
+    this.commands = cmds;
+    if (force || sig !== this.cmdSignature) {
+      this.cmdSignature = sig;
+      this.tipEl.style.display = 'none';
+      this.renderCommands();
+    }
+    this.renderInfo();
+  }
+
+  private renderInfo() {
+    const g = this.game;
+    const sel = g.selection.filter((e) => e.alive);
+    if (sel.length === 0) {
+      this.info = `<div class="hint">${this.controls.isPlacing ? 'Left click to place, right click to cancel. Hold Shift to place more.' : 'Select a unit or building. Drag to select many.'}</div>`;
+      return;
+    }
+    if (this.controls.isPlacing) {
+      this.info = `<div class="hint">Left click to place, right click to cancel. Hold Shift to place more.</div>`;
+      return;
+    }
+    if (this.controls.attackMoveMode) {
+      this.info = `<div class="hint">Left click where to attack-move. Right click to cancel.</div>`;
+      return;
+    }
+    if (sel.length > 1) {
+      const counts = new Map<string, number>();
+      for (const e of sel) if (e instanceof Unit) counts.set(e.def.name, (counts.get(e.def.name) ?? 0) + 1);
+      this.info = `<div class="title">${sel.length} selected</div>
+        <div class="group">${[...counts].map(([n, c]) => `<span class="chip">${c} × ${n}</span>`).join('')}</div>`;
+      return;
+    }
+    const e = sel[0];
+    const own = e.owner === g.human;
+    const hp = `<div class="hp"><div style="width:${(100 * e.hp) / e.maxHp}%"></div><span>${Math.ceil(e.hp)} / ${e.maxHp}</span></div>`;
+    if (e instanceof Unit) {
+      const dmg = g.unitDamage(e);
+      const doing = describeOrder(e);
+      this.info = `<div class="title" style="color:${e.owner.color}">${e.def.name}${own ? '' : ' (enemy)'}</div>${hp}
+        <div class="stats">⚔️ ${dmg} &nbsp; 🛡️ ${e.def.armor} &nbsp; 🎯 ${e.def.attackRange > 2 ? e.def.attackRange : 'melee'}</div>
+        <div class="desc">${own ? doing : e.def.description}</div>
+        ${e.carryAmount > 0 && e.carryType ? `<div class="desc">Carrying ${e.carryAmount} ${ICON[e.carryType]}</div>` : ''}`;
+      return;
+    }
+    const b = e as Building;
+    let extra = '';
+    if (!b.complete) extra = `<div class="desc">Under construction: ${Math.floor(b.progress * 100)}%. Right click it with gatherers to help.</div>`;
+    else if (own && b.queue.length) {
+      const first = b.queue[0];
+      const f = b.owner.faction;
+      const name = (q: typeof first) => (q.kind === 'unit' ? f.units[q.id].name : f.upgrades[q.id].name);
+      const blocked = g.isHousingBlocked(b);
+      extra = `<div class="queue">
+        ${b.queue
+          .map(
+            (q, i) => `<button class="qitem" data-i="${i}" title="Click to cancel">${name(q)}${
+              i === 0 ? `<div class="bar"><div style="width:${100 * (1 - q.remaining / q.total)}%"></div></div>` : ''
+            }</button>`,
+          )
+          .join('')}
+        </div>${blocked ? '<div class="desc warn">Not enough room. Build more Huts!</div>' : ''}`;
+    } else if (own && b.def.trickle) extra = `<div class="desc">Producing ${b.def.trickle.amount} ${ICON[b.def.trickle.type]} every ${b.def.trickle.interval}s</div>`;
+    else extra = `<div class="desc">${b.def.description}</div>`;
+    this.info = `<div class="title" style="color:${b.owner.color}">${b.def.name}${own ? '' : ' (enemy)'}</div>${hp}${extra}`;
+  }
+
+  private lastInfo = '';
+  private set info(html: string) {
+    if (html === this.lastInfo) return;
+    this.lastInfo = html;
+    this.infoEl.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------- minimap
+  private renderTerrain(): HTMLCanvasElement {
+    const map = this.game.map;
+    const n = 160;
+    const c = document.createElement('canvas');
+    c.width = n;
+    c.height = n;
+    const ctx = c.getContext('2d')!;
+    const img = ctx.createImageData(n, n);
+    for (let py = 0; py < n; py++) {
+      for (let px = 0; px < n; px++) {
+        const x = ((px + 0.5) / n) * map.size;
+        const z = map.size - ((py + 0.5) / n) * map.size;
+        const h = map.heightAt(x, z);
+        const walk = map.isWalkable(x, z);
+        let rgb: [number, number, number];
+        if (h < -0.05) rgb = [60, 120, 170];
+        else if (h > 9) rgb = [225, 228, 232];
+        else if (h > 4.5 || !walk) rgb = [140, 132, 124];
+        else rgb = [70 + h * 8, 125 + h * 5, 55];
+        const i = (py * n + px) * 4;
+        img.data[i] = rgb[0];
+        img.data[i + 1] = rgb[1];
+        img.data[i + 2] = rgb[2];
+        img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  private drawMinimap() {
+    const ctx = this.minimap.getContext('2d')!;
+    const W = this.minimap.width;
+    const s = W / this.game.map.size;
+    const tx = (x: number) => x * s;
+    const tz = (z: number) => W - z * s;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.terrain, 0, 0, W, W);
+    ctx.fillStyle = '#1f5a1c';
+    for (const n of this.game.nodes.values()) {
+      if (n.depleted) continue;
+      ctx.fillStyle = n.type === 'wood' ? '#1d4d1a' : n.type === 'stone' ? '#c9c9c9' : '#e0556b';
+      ctx.fillRect(tx(n.x) - 0.75, tz(n.z) - 0.75, 1.5, 1.5);
+    }
+    for (const b of this.game.buildings) {
+      if (!b.alive) continue;
+      ctx.fillStyle = b.owner.color;
+      const sz = b.def.size * s;
+      ctx.fillRect(tx(b.x) - sz / 2, tz(b.z) - sz / 2, sz, sz);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(tx(b.x) - sz / 2, tz(b.z) - sz / 2, sz, sz);
+    }
+    for (const u of this.game.units) {
+      if (!u.alive) continue;
+      ctx.fillStyle = u.selected ? '#ffffff' : u.owner.color;
+      ctx.fillRect(tx(u.x) - 1.5, tz(u.z) - 1.5, 3, 3);
+    }
+    const corners = this.controls.viewCorners();
+    if (corners.length === 4) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      corners.forEach((p, i) => (i ? ctx.lineTo(tx(p.x), tz(p.z)) : ctx.moveTo(tx(p.x), tz(p.z))));
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  private setupMinimapInput() {
+    const toWorld = (e: PointerEvent) => {
+      const r = this.minimap.getBoundingClientRect();
+      const size = this.game.map.size;
+      return { x: ((e.clientX - r.left) / r.width) * size, z: size - ((e.clientY - r.top) / r.height) * size };
+    };
+    let dragging = false;
+    this.minimap.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.minimap.addEventListener('pointerdown', (e) => {
+      const p = toWorld(e);
+      if (e.button === 0) {
+        dragging = true;
+        this.controls.centerOn(p);
+      } else if (e.button === 2) {
+        const units = this.controls.selectedUnits();
+        if (units.length) this.game.orderMove(units, p);
+      }
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (dragging) this.controls.centerOn(toWorld(e));
+    });
+    window.addEventListener('pointerup', () => (dragging = false));
+  }
+}
+
+function costText(c: Cost) {
+  return RESOURCE_TYPES.filter((r) => c[r])
+    .map((r) => `${ICON[r]}${c[r]}`)
+    .join(' ');
+}
+
+function describeOrder(u: Unit): string {
+  const o = u.order;
+  switch (o.type) {
+    case 'idle':
+      return 'Idle';
+    case 'move':
+      return o.attackMove ? 'Attack-moving' : 'Moving';
+    case 'attack':
+      return 'Fighting';
+    case 'gather':
+      return `Gathering ${o.node.type}`;
+    case 'return':
+      return 'Bringing goods home';
+    case 'build':
+      return `Building ${o.building.def.name}`;
+  }
+}
