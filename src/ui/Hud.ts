@@ -27,6 +27,8 @@ export class Hud {
   private terrain: HTMLCanvasElement;
   private commands: Command[] = [];
   private cmdSignature = '';
+  private groupsEl: HTMLElement;
+  private groupSig = '';
   private refreshTimer = 0;
   private minimapTimer = 0;
 
@@ -44,6 +46,7 @@ export class Hud {
         <div class="res time"><b data-res="time">0:00</b></div>
         <button class="help-btn" title="Controls">?</button>
       </div>
+      <div class="groups"></div>
       <div class="bottombar">
         <div class="minimap-wrap"><canvas class="minimap" width="200" height="200"></canvas></div>
         <div class="info"></div>
@@ -61,7 +64,8 @@ export class Hud {
           <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
           <li><b>Q W E R</b> use the buttons in the command panel</li>
           <li><b>D</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers</li>
-          <li><b>Ctrl + 1–9</b> save a group, <b>1–9</b> select it</li>
+          <li><b>Drag a box</b> around units to select them all</li>
+          <li><b>Ctrl + 1–9</b> make a group, <b>Shift + 1–9</b> add to it, <b>1–9</b> select it (twice: jump there). Or use the group bar above the minimap</li>
           <li><b>Arrow keys</b>, screen edge or <b>middle mouse drag</b>: move the camera. <b>Wheel</b>: zoom</li>
           <li><b>Space</b> jump to selection or your base</li>
         </ul>
@@ -75,6 +79,8 @@ export class Hud {
     this.toastEl = this.root.querySelector('.toasts')!;
     this.tipEl = this.root.querySelector('.tooltip')!;
     this.minimap = this.root.querySelector('.minimap')!;
+    this.groupsEl = this.root.querySelector('.groups')!;
+    this.setupGroupBar();
     this.infoEl.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement).closest<HTMLElement>('.qitem');
       const b = this.game.selection[0];
@@ -93,6 +99,7 @@ export class Hud {
     controls.onHotkey = (k) => this.hotkey(k);
     controls.onSelectionChange = () => this.refresh(true);
     controls.onModeChange = () => this.refresh(true);
+    controls.onGroupsChange = () => this.renderGroups();
     this.refresh(true);
   }
 
@@ -119,6 +126,55 @@ export class Hud {
       this.minimapTimer = 0.1;
       this.drawMinimap();
     }
+  }
+
+  // ------------------------------------------------------------- control groups
+  private setupGroupBar() {
+    const slotOf = (ev: Event) => (ev.target as HTMLElement).closest<HTMLElement>('.gslot');
+    this.groupsEl.addEventListener('click', (ev) => {
+      const el = slotOf(ev);
+      if (!el) return;
+      const n = Number(el.dataset.n);
+      if (el.classList.contains('new')) this.controls.saveGroup(n, false);
+      else this.controls.selectGroup(n, (ev as MouseEvent).shiftKey);
+    });
+    this.groupsEl.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      const el = slotOf(ev);
+      if (el) this.controls.saveGroup(Number(el.dataset.n), (ev as MouseEvent).shiftKey);
+    });
+  }
+
+  private renderGroups() {
+    const groups = this.controls.groupList();
+    const hasSel = this.game.selection.some((e) => e.alive && e.owner === this.game.human);
+    const used = new Set(groups.map((g) => g.n));
+    const free = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].find((n) => !used.has(n));
+    const slots = groups.map(({ n, members }) => {
+      const counts = new Map<string, number>();
+      for (const e of members) {
+        const name = e instanceof Unit || e instanceof Building ? e.def.name : '?';
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+      const top = [...counts].sort((a, b) => b[1] - a[1])[0][0];
+      const active = members.length > 0 && members.every((e) => e.selected);
+      return { n, count: members.length, label: counts.size > 1 ? 'Mixed' : top, active };
+    });
+    const sig = JSON.stringify([slots, hasSel && free]);
+    if (sig === this.groupSig) return;
+    this.groupSig = sig;
+    this.groupsEl.innerHTML =
+      slots
+        .map(
+          (g) => `<button class="gslot${g.active ? ' active' : ''}" data-n="${g.n}"
+            title="Group ${g.n}: click to select (twice to jump there), right-click to replace with the current selection">
+            <span class="gn">${g.n}</span><b>${g.count}</b><span class="gl">${g.label}</span></button>`,
+        )
+        .join('') +
+      (hasSel && free !== undefined
+        ? `<button class="gslot new" data-n="${free}" title="Make group ${free} from the selected units (or press Ctrl+${free})">
+            <span class="gn">${free}</span><b>+</b><span class="gl">New group</span></button>`
+        : '');
   }
 
   toast(text: string) {
@@ -279,6 +335,7 @@ export class Hud {
 
   // ------------------------------------------------------------- info panel
   private refresh(force: boolean) {
+    this.renderGroups();
     const cmds = this.buildCommands();
     const sig = cmds.map((c) => `${c.label}:${c.enabled}`).join('|') + this.controls.attackMoveMode + this.controls.isPlacing;
     this.commands = cmds;

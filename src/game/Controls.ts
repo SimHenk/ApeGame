@@ -20,12 +20,14 @@ export class Controls {
   private placing: { def: BuildingDef; ghost: TransformNode; foot: Mesh; cx: number; cz: number; ok: boolean } | null = null;
   attackMoveMode = false;
   private markers: { mesh: Mesh; life: number }[] = [];
-  private groups = new Map<string, Entity[]>();
+  private groups = new Map<number, Entity[]>();
+  private lastGroupPress = { n: -1, time: 0 };
   private lastClick = { time: 0, entity: null as Entity | null };
   /** HUD hooks */
   onHotkey: ((key: string) => boolean) | null = null;
   onSelectionChange: (() => void) | null = null;
   onModeChange: (() => void) | null = null;
+  onGroupsChange: (() => void) | null = null;
 
   constructor(
     private game: Game,
@@ -261,10 +263,54 @@ export class Controls {
   }
 
   private boxSelect(x0: number, y0: number, x1: number, y1: number, add: boolean) {
-    const units = this.unitsOnScreen(x0, y0, x1, y1);
-    // prefer soldiers when the box has both soldiers and gatherers
-    const army = units.filter((u) => u.def.warrior);
-    this.select(army.length && army.length < units.length ? army : units, add);
+    // everyone in the box, with a little slack so a unit whose body is in the box counts
+    const pad = 12;
+    this.select(this.unitsOnScreen(x0 - pad, y0 - pad, x1 + pad, y1 + pad), add);
+  }
+
+  // ------------------------------------------------------------- control groups
+  /** Groups 0–9 that have living members, in key order (1…9, then 0). */
+  groupList(): { n: number; members: Entity[] }[] {
+    const out: { n: number; members: Entity[] }[] = [];
+    for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
+      const members = (this.groups.get(n) ?? []).filter((x) => x.alive);
+      if (members.length) out.push({ n, members });
+    }
+    return out;
+  }
+
+  /** Put the current selection in group `n` (or add it to the group with `add`). */
+  saveGroup(n: number, add: boolean) {
+    const mine = this.game.selection.filter((e) => e.alive && e.owner === this.game.human);
+    if (!mine.length) {
+      if (!add) {
+        this.groups.delete(n);
+        this.game.message(`Group ${n} cleared`);
+        this.onGroupsChange?.();
+      }
+      return;
+    }
+    // a unit lives in one group at a time
+    for (const [k, list] of this.groups) if (k !== n) this.groups.set(k, list.filter((e) => !mine.includes(e)));
+    const old = add ? (this.groups.get(n) ?? []).filter((e) => e.alive) : [];
+    this.groups.set(n, [...old, ...mine.filter((e) => !old.includes(e))]);
+    this.game.message(`Group ${n}: ${this.groups.get(n)!.length} selected`);
+    this.onGroupsChange?.();
+  }
+
+  /** Select group `n`; pressing it twice quickly jumps the camera to it. */
+  selectGroup(n: number, add = false) {
+    const g = (this.groups.get(n) ?? []).filter((x) => x.alive);
+    if (!g.length) return;
+    const now = performance.now();
+    const twice = this.lastGroupPress.n === n && now - this.lastGroupPress.time < 400;
+    this.lastGroupPress = { n, time: now };
+    this.select(g, add);
+    if (twice) {
+      const x = g.reduce((a, e) => a + e.x, 0) / g.length;
+      const z = g.reduce((a, e) => a + e.z, 0) / g.length;
+      this.centerOn({ x, z });
+    }
   }
 
   // ------------------------------------------------------------- commands
@@ -389,15 +435,14 @@ export class Controls {
       if (t) this.centerOn(t);
       return;
     }
-    if (/^[0-9]$/.test(e.key)) {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        this.groups.set(e.key, [...this.game.selection]);
-        this.game.message(`Group ${e.key} saved`);
-      } else {
-        const g = (this.groups.get(e.key) ?? []).filter((x) => x.alive);
-        if (g.length) this.select(g);
-      }
+    // e.code so Shift+1 (which types "!") still counts as 1
+    const digit = /^(Digit|Numpad)([0-9])$/.exec(e.code);
+    if (digit) {
+      const n = Number(digit[2]);
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) this.saveGroup(n, false);
+      else if (e.shiftKey) this.saveGroup(n, true);
+      else this.selectGroup(n);
       return;
     }
     const k = e.key.toUpperCase();
