@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>ApeGame map preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #87c5e8; font-family: system-ui, sans-serif; }
+      canvas { width: 100%; height: 100%; display: block; outline: none; }
+      #hud { position: absolute; left: 10px; top: 10px; padding: 8px 10px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; border-radius: 6px; line-height: 1.45; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="hud">Map preview. Drag to rotate, scroll to zoom. Click a tree/rock to gather 50.</div>
+    <script type="module" src="./demo.ts"></script>
+  </body>
+</html>
