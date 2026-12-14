@@ -51,7 +51,7 @@ export class Game {
     gameOver: [],
   };
   /** Called whenever an entity of the given player is hurt. Used by the AI to defend. */
-  onAttacked: ((victim: Entity, attacker: Unit) => void) | null = null;
+  onAttacked: ((victim: Entity, attacker: Entity) => void) | null = null;
 
   constructor(
     readonly engine: Engine,
@@ -382,6 +382,7 @@ export class Game {
   // ---------------------------------------------------------------- orders
   private setOrder(u: Unit, order: Order) {
     this.refundArming(u);
+    if (u.order.type === 'garrison' && u.order.inside && order.type !== 'garrison') this.leaveTower(u);
     u.order = order;
     u.path = [];
     u.pathGoal = null;
@@ -469,6 +470,16 @@ export class Game {
       this.orderAttack(units, entity);
       return 'attack';
     }
+    // right click an own tower with a spear unit: it climbs in
+    if (entity instanceof Building && entity.owner === owner && entity.complete && entity.def.tower) {
+      const climber = units.find((u) => u.def.maxSpears) ?? null;
+      if (climber && (!entity.garrison || !entity.garrison.alive)) {
+        this.orderGarrison(climber, entity);
+        const rest = units.filter((u) => u !== climber);
+        if (rest.length) this.orderMove(rest, point);
+        return 'build';
+      }
+    }
     const workers = units.filter((u) => u.def.canGather);
     const others = units.filter((u) => !u.def.canGather);
     if (node && !node.depleted && workers.length) {
@@ -530,11 +541,11 @@ export class Game {
   }
 
   /** Closest enemy within range. Prefers units that can fight back, then other units, then buildings. */
-  findEnemy(u: Unit, range: number): Entity | null {
+  findEnemy(u: { owner: Player; x: number; z: number }, range: number): Entity | null {
     let best: Entity | null = null;
     let bestScore = Infinity;
     for (const e of this.units) {
-      if (!e.alive || e.owner === u.owner) continue;
+      if (!e.alive || e.owner === u.owner || isInside(e)) continue;
       const d = e.edgeDistance(u);
       if (d > range) continue;
       const score = d + (e.def.warrior ? 0 : 4);
@@ -616,6 +627,101 @@ export class Game {
     if (this.victoryTimer <= 0) {
       this.victoryTimer = 1;
       this.checkVictory();
+    }
+  }
+
+  orderGarrison(u: Unit, b: Building) {
+    if (!b.def.tower || !b.complete) return;
+    this.setOrder(u, { type: 'garrison', building: b, inside: false });
+  }
+
+  /** Put a unit from inside a tower back on the ground next to it. */
+  private leaveTower(u: Unit) {
+    if (u.order.type !== 'garrison') return;
+    const b = u.order.building;
+    if (b.garrison === u) b.garrison = null;
+    const [cx, cz] = this.grid.cellOf(b.x, b.z + b.def.size / 2 + 0.8);
+    const free = this.grid.nearestFree(cx, cz);
+    const at = free ? this.grid.cellCenter(free[0], free[1]) : { x: b.x, z: b.z + b.def.size / 2 + 0.8 };
+    u.x = at.x;
+    u.z = at.z;
+    u.lastPos = { x: at.x, z: at.z };
+    u.root.setEnabled(true);
+  }
+
+  /** Load stones or spears into a tower. Returns an error, or null. */
+  loadTower(b: Building, what: 'stones' | 'spears'): string | null {
+    const t = b.def.tower;
+    if (!t || !b.complete) return 'Not a finished tower';
+    const p = b.owner;
+    if (what === 'stones') {
+      const n = Math.min(t.stoneLoad, t.maxStones - b.stones);
+      if (n <= 0) return 'The tower is full of stones';
+      const cost = { stone: n };
+      if (!this.canAfford(p, cost)) return `Not enough ${this.missing(p, cost)}`;
+      this.pay(p, cost);
+      b.stones += n;
+      return null;
+    }
+    const n = Math.min(t.spearLoad, t.maxSpears - b.spears);
+    if (n <= 0) return 'The tower is full of spears';
+    const cost = this.towerSpearCost(b, n);
+    if (!this.canAfford(p, cost)) return `Not enough ${this.missing(p, cost)}`;
+    this.pay(p, cost);
+    b.spears += n;
+    return null;
+  }
+
+  towerSpearCost(b: Building, n = b.def.tower?.spearLoad ?? 0): Cost {
+    const per = Object.values(b.owner.faction.units).find((d) => d.maxSpears)?.spearCost ?? {};
+    const out: Cost = {};
+    for (const r of RESOURCE_TYPES) if (per[r]) out[r] = per[r]! * n;
+    return out;
+  }
+
+  /**
+   * Towers throw on their own: deadly spears if a spear unit sits inside and
+   * has (or the tower has) spears, otherwise stones while any are loaded.
+   */
+  private updateTower(b: Building, dt: number) {
+    const t = b.def.tower!;
+    b.attackTimer -= dt;
+    const g = b.garrison && b.garrison.alive ? b.garrison : null;
+    // the spear unit inside takes spears from the tower's stock
+    if (g && g.def.maxSpears && g.spears < g.def.maxSpears && b.spears > 0) {
+      const n = Math.min(b.spears, g.def.maxSpears - g.spears);
+      b.spears -= n;
+      g.spears += n;
+    }
+    const spearReady = !!g && !!g.def.maxSpears && g.spears > 0;
+    const range = Math.max(spearReady ? g!.def.attackRange + t.spearRangeBonus : 0, b.stones > 0 ? t.stoneRange : 0);
+    if (range <= 0 || b.attackTimer > 0) return;
+    b.scanTimer -= dt;
+    if (!b.target || !b.target.alive || b.target.edgeDistance(b) - b.radius > range) {
+      if (b.scanTimer > 0) return;
+      b.scanTimer = 0.4;
+      b.target = this.findEnemy(b, range + b.radius);
+      if (!b.target) return;
+    }
+    const target = b.target;
+    const dist = target.edgeDistance(b) - b.radius;
+    const y = this.map.heightAt(b.x, b.z) + 4;
+    if (spearReady && dist <= g!.def.attackRange + t.spearRangeBonus) {
+      g!.spears--;
+      b.attackTimer = g!.def.attackCooldown;
+      const mesh = this.meshes.arrow();
+      mesh.scaling.set(1.5, 1.5, 2.2);
+      mesh.position.set(b.x, y, b.z);
+      this.projectiles.push({ mesh, x: b.x, y, z: b.z, target, damage: g!.def.damage, speed: 16, attacker: b });
+      return;
+    }
+    if (b.stones > 0 && dist <= t.stoneRange) {
+      b.stones--;
+      b.attackTimer = t.stoneCooldown;
+      const mesh = this.meshes.arrow();
+      mesh.scaling.set(5, 5, 0.35); // placeholder: a chunky rock
+      mesh.position.set(b.x, y, b.z);
+      this.projectiles.push({ mesh, x: b.x, y, z: b.z, target, damage: t.stoneDamage, speed: 13, attacker: b });
     }
   }
 
@@ -728,6 +834,11 @@ export class Game {
           this.finishAttack(u);
           break;
         }
+        // the target climbed into a tower: attack the tower instead
+        if (t instanceof Unit && t.order.type === 'garrison' && t.order.inside) {
+          o.target = t.order.building;
+          break;
+        }
         // out of spears: stop hunting on our own, go get a new one
         if (u.def.maxSpears && u.spears <= 0 && (u.autoTarget || u.resumeMove)) {
           this.setOrder(u, { type: 'idle' });
@@ -825,6 +936,31 @@ export class Game {
         }
         break;
       }
+      case 'garrison': {
+        const b = o.building;
+        if (o.inside) {
+          u.path = [];
+          break;
+        }
+        if (!b.alive || !b.complete || (b.garrison && b.garrison !== u && b.garrison.alive)) {
+          this.setOrder(u, { type: 'idle' });
+          break;
+        }
+        if (b.edgeDistance(u) - u.radius > 0.8) {
+          this.moveTowards(u, b, dt, 0);
+          break;
+        }
+        // climb in
+        o.inside = true;
+        b.garrison = u;
+        u.path = [];
+        u.x = b.x;
+        u.z = b.z;
+        u.root.setEnabled(false);
+        u.selected = false;
+        this.selection = this.selection.filter((s) => s !== u);
+        break;
+      }
       case 'resupply': {
         const t = o.target;
         const need = (t.def.maxSpears ?? 0) - t.spears;
@@ -832,7 +968,8 @@ export class Game {
           this.endResupply(u, o.resume);
           break;
         }
-        if (Math.hypot(t.x - u.x, t.z - u.z) > 1.4) {
+        const reach = t.order.type === 'garrison' && t.order.inside ? t.order.building.edgeDistance(u) - u.radius : Math.hypot(t.x - u.x, t.z - u.z) - 1.4;
+        if (reach > 0.7) {
           if (u.pathGoal && Math.hypot(u.pathGoal.x - t.x, u.pathGoal.z - t.z) > 1.5) u.path = [];
           this.moveTowards(u, t, dt, 0);
           break;
@@ -1055,7 +1192,7 @@ export class Game {
     }
   }
 
-  damage(t: Entity, amount: number, attacker: Unit) {
+  damage(t: Entity, amount: number, attacker: Entity) {
     if (!t.alive) return;
     const dmg = Math.max(1, amount - t.armor);
     t.hp -= dmg;
@@ -1081,7 +1218,14 @@ export class Game {
 
   kill(e: Entity) {
     if (!e.alive) return;
-    if (e instanceof Unit) this.refundArming(e);
+    if (e instanceof Unit) {
+      this.refundArming(e);
+      if (e.order.type === 'garrison' && e.order.building.garrison === e) e.order.building.garrison = null;
+    }
+    if (e instanceof Building && e.garrison) {
+      // whoever is inside jumps out
+      this.setOrder(e.garrison, { type: 'idle' });
+    }
     e.alive = false;
     e.hp = 0;
     if (e instanceof Building) {
@@ -1097,6 +1241,7 @@ export class Game {
 
   private updateBuilding(b: Building, dt: number) {
     if (!b.complete) return;
+    if (b.def.tower) this.updateTower(b, dt);
     if (b.def.trickle) {
       b.trickleTimer += dt;
       if (b.trickleTimer >= b.def.trickle.interval) {
@@ -1256,10 +1401,10 @@ export class Game {
     const minD = 0.85;
     for (let i = 0; i < us.length; i++) {
       const a = us[i];
-      if (!a.alive) continue;
+      if (!a.alive || isInside(a)) continue;
       for (let j = i + 1; j < us.length; j++) {
         const b = us[j];
-        if (!b.alive) continue;
+        if (!b.alive || isInside(b)) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         if (Math.abs(dx) > minD || Math.abs(dz) > minD) continue;
@@ -1393,4 +1538,9 @@ function formation(n: number): Point[] {
     out.push({ x: (c - (cols - 1) / 2) * gap, z: (r - (rows - 1) / 2) * gap });
   }
   return out;
+}
+
+/** A unit sitting inside a tower: hidden, can't be targeted or pushed. */
+function isInside(u: Unit) {
+  return u.order.type === 'garrison' && u.order.inside;
 }

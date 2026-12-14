@@ -41,8 +41,8 @@ export class AIController {
     const carriers = units.filter((u) => u.def.spearBag);
     const workers = units.filter((u) => !u.def.warrior && !u.def.spearBag);
     const warriors = units.filter((u) => u.def.warrior);
-    // spear throwers without a spear walk to the hut on their own; leave them out of attacks
-    const army = warriors.filter((u) => !u.def.maxSpears || u.spears > 0);
+    // spear throwers without a spear (or sitting in a tower) stay out of attacks
+    const army = warriors.filter((u) => (!u.def.maxSpears || u.spears > 0) && u.order.type !== 'garrison');
     const hall = buildings.find((b) => b.def.id === f.mainBuilding) ?? buildings[0];
     if (!hall) return;
     const count = (id: string) => buildings.filter((b) => b.def.id === id).length;
@@ -65,6 +65,18 @@ export class AIController {
     // --- build order
     if (workers.length >= 6 && count('farm') < Math.min(3, Math.floor(workers.length / 4))) this.build('farm', hall, workers, 1);
     if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
+
+    // --- towers: one once we have an army going, a second later; keep them loaded
+    if (f.buildings.tower && count('warLodge') > 0 && g.time > 360 && count('tower') < (g.time > 720 ? 2 : 1) && p.resources.stone >= 80) this.build('tower', hall, workers, 1);
+    for (const t of buildings.filter((b) => b.def.tower && b.complete)) {
+      const td = t.def.tower!;
+      if (t.stones < td.stoneLoad && p.resources.stone >= td.stoneLoad + 40) g.loadTower(t, 'stones');
+      if (t.spears < 2 && g.canAfford(p, g.towerSpearCost(t)) && p.resources.wood > 150) g.loadTower(t, 'spears');
+      if (!t.garrison || !t.garrison.alive) {
+        const guard = units.find((u) => u.def.maxSpears && u.order.type === 'idle' && Math.hypot(u.x - t.x, u.z - t.z) < 40);
+        if (guard) g.orderGarrison(guard, t);
+      }
+    }
 
     // --- send idle workers to gather what we need most
     const assigned: Record<ResourceType, number> = { wood: 0, stone: 0, food: 0, iron: 0 };

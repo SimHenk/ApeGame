@@ -288,6 +288,34 @@ export class MeshFactory {
         this.flag(root, team, new Vector3(0, 4.2, 0), 1.8);
         break;
       }
+      // placeholders until the real models
+      case 'tower': {
+        for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const leg = this.part(MeshBuilder.CreateCylinder('stilt', { height: 3.6, diameter: 0.22, tessellation: 6 }, s), root, '#5b3b22', new Vector3(x * (half - 0.4), 1.8, z * (half - 0.4)));
+          leg.rotation.z = -x * 0.06;
+          leg.rotation.x = z * 0.06;
+        }
+        this.part(MeshBuilder.CreateBox('deck', { width: size - 0.2, height: 0.25, depth: size - 0.2 }, s), root, wood, new Vector3(0, 3.6, 0));
+        this.part(MeshBuilder.CreateBox('rail', { width: size - 0.2, height: 0.7, depth: size - 0.2 }, s), root, '#7a5534', new Vector3(0, 4.05, 0)).scaling.set(1, 1, 1);
+        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.3, diameterTop: 0, diameterBottom: size * 1.25, tessellation: 4 }, s), root, thatch, new Vector3(0, 5.3, 0));
+        roof.rotation.y = Math.PI / 4;
+        for (const x of [-0.35, 0.35]) this.part(MeshBuilder.CreateCylinder('pole', { height: 1.2, diameter: 0.08, tessellation: 4 }, s), root, '#5b3b22', new Vector3(x * size * 0.6, 4.6, x * size * 0.6));
+        this.flag(root, team, new Vector3(0, 5.6, 0), 1.2);
+        break;
+      }
+      case 'workshop':
+      case 'storage': {
+        this.part(MeshBuilder.CreateBox('wall', { width: size - 1, height: 1.8, depth: size - 1 }, s), root, look === 'storage' ? '#7a5534' : wood, new Vector3(0, 0.9, 0));
+        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.6, diameterTop: 0, diameterBottom: (size - 0.4) * 1.414, tessellation: 4 }, s), root, thatch, new Vector3(0, 2.6, 0));
+        roof.rotation.y = Math.PI / 4;
+        if (look === 'workshop') {
+          this.part(MeshBuilder.CreateBox('anvil', { width: 0.9, height: 0.6, depth: 0.6 }, s), root, stone, new Vector3(half - 0.3, 0.3, -half + 0.3));
+        } else {
+          for (let i = 0; i < 3; i++) this.part(MeshBuilder.CreateCylinder('log', { height: 1.4, diameter: 0.35, tessellation: 6 }, s), root, '#8b5a2b', new Vector3(-half + 0.5, 0.2 + i * 0.32, -0.6 + (i % 2) * 0.3)).rotation.x = Math.PI / 2;
+        }
+        this.flag(root, team, new Vector3(half - 0.6, 2.2, half - 0.6), 1.2);
+        break;
+      }
     }
     // a little surface texture on wood, thatch and stone
     for (const m of root.getChildMeshes()) {

@@ -253,7 +253,7 @@ export class Controls {
     const scaleY = engine.getRenderHeight() / this.canvas.clientHeight;
     const out: Unit[] = [];
     for (const u of this.game.units) {
-      if (!u.alive || u.owner !== this.game.human) continue;
+      if (!u.alive || u.owner !== this.game.human || !u.root.isEnabled()) continue;
       const p = Vector3.Project(new Vector3(u.x, this.game.map.heightAt(u.x, u.z) + 0.8, u.z), Matrix.Identity(), transform, vp);
       const sx = p.x / scaleX;
       const sy = p.y / scaleY;
