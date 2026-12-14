@@ -17,8 +17,8 @@ export function attachUnitModel(
 
 // ------------------------------------------------------------------ chips
 
-type ChipKind = 'wood' | 'stone' | 'berry' | 'dust';
-const CHIP_COLORS: Record<ChipKind, string> = { wood: '#c8955a', stone: '#b9b5ad', berry: '#d81b60', dust: '#a88a5c' };
+type ChipKind = 'wood' | 'stone' | 'iron' | 'berry' | 'dust';
+const CHIP_COLORS: Record<ChipKind, string> = { wood: '#c8955a', stone: '#b9b5ad', iron: '#a0522d', berry: '#d81b60', dust: '#a88a5c' };
 
 interface Chip {
   mesh: InstancedMesh;
@@ -100,7 +100,7 @@ function chips(scene: Scene) {
 
 // ------------------------------------------------------------------ poses
 
-type Activity = 'idle' | 'walk' | 'carry' | 'chop' | 'mine' | 'pick' | 'build' | 'throw' | 'stab';
+type Activity = 'idle' | 'walk' | 'carry' | 'chop' | 'mine' | 'pick' | 'build' | 'throw' | 'stab' | 'punch';
 
 interface Pose {
   legs: [number, number];
@@ -122,7 +122,7 @@ const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function activityOf(u: Unit): Activity {
   const carrying = u.carryAmount > 0 && !!u.carryType;
-  if (u.action === 'attack') return u.attackStyle === 'throw' ? 'throw' : 'stab';
+  if (u.action === 'attack') return u.attackStyle;
   if (u.action === 'work') {
     const o = u.order;
     if (o.type === 'gather') {
@@ -161,8 +161,9 @@ export function animateUnit(u: Unit, dt: number) {
   const act = activityOf(u);
   const t = u.animTime + u.id * 1.37;
   const p: Pose = { legs: [0, 0], legsZ: 0, arms: [-0.05, -0.05], armsZ: [-0.12, 0.12], bodyY: 0, bodyZ: 0, lean: 0, waddle: 0, headX: 0, headY: 0 };
-  const hasSpear = !!rig.spear;
-  let tool: 'axe' | 'hammer' | 'spear' | 'none' = hasSpear ? 'spear' : 'axe';
+  // spear units that threw their spear walk around empty-handed
+  const hasSpear = !!rig.spear && u.spears > 0;
+  let tool: 'axe' | 'hammer' | 'spear' | 'none' = rig.spear ? (hasSpear ? 'spear' : 'none') : 'axe';
   let beat = -1; // >= 0: chips fly this frame
   const y = u.root.position.y;
 
@@ -287,6 +288,21 @@ export function animateUnit(u: Unit, dt: number) {
       p.legs = [-0.35, 0.3];
       break;
     }
+    case 'punch': {
+      // no spear left: goofy alternating fist jabs
+      const ph = Math.max(0, Math.min(1, u.attackTimer / u.cooldownNow));
+      const hand = Math.floor(u.animTime / Math.max(0.2, u.cooldownNow)) % 2;
+      const jab = ph > 0.7 ? Math.sin(((ph - 0.7) / 0.3) * Math.PI) : 0;
+      p.arms = [-0.9, -0.9];
+      p.arms[hand] = -0.9 - jab * 0.75;
+      p.armsZ = [0.25, -0.25];
+      p.lean = 0.12 + jab * 0.15;
+      p.bodyZ = jab * 0.15;
+      p.legs = [-0.35, 0.3];
+      p.bodyY = Math.abs(Math.sin(t * 9)) * 0.04; // bouncing on the toes
+      tool = 'none';
+      break;
+    }
     case 'idle': {
       p.bodyY = Math.sin(t * 2.2) * 0.012;
       p.arms = [-0.05 + Math.sin(t * 1.3) * 0.05, -0.05 - Math.sin(t * 1.3) * 0.05];
@@ -326,7 +342,8 @@ export function animateUnit(u: Unit, dt: number) {
 
   rig.axe.setEnabled(tool === 'axe');
   rig.hammer.setEnabled(tool === 'hammer');
-  rig.spear?.setEnabled(tool === 'spear');
+  rig.spear?.setEnabled(tool === 'spear' && hasSpear);
+  rig.backSpears?.setEnabled(hasSpear);
   // the load only shows once they stop working and head home
   const load: ResourceType | null = u.carryAmount > 0 && u.action !== 'work' ? u.carryType : null;
   for (const [type, node] of Object.entries(rig.loads) as [ResourceType, TransformNode][]) node.setEnabled(type === load);
@@ -335,7 +352,7 @@ export function animateUnit(u: Unit, dt: number) {
     rig.lastBeat = Math.floor(rig.workPhase);
     const fx = chips(u.root.getScene());
     if (act === 'chop') fx.emit(u.order.type === 'gather' && u.order.node.data.type === 'animal' ? 'dust' : 'wood', workSpot(u, y, 1.0), 4);
-    else if (act === 'mine') fx.emit('stone', workSpot(u, y, 0.35), 5);
+    else if (act === 'mine') fx.emit(u.order.type === 'gather' && u.order.node.data.type === 'iron' ? 'iron' : 'stone', workSpot(u, y, 0.35), 5);
     else if (act === 'pick') fx.emit('berry', workSpot(u, y, 0.6), 1, 0.4);
     else if (act === 'build') fx.emit('dust', workSpot(u, y, 0.3), 2, 0.6);
   }
