@@ -22,6 +22,8 @@ export interface MapView {
   water: Mesh;
   /** Hide a resource (e.g. a chopped tree). Called automatically when the map depletes it. */
   removeResource(id: number): void;
+  /** Shrink a resource as it gets used up. `fill` runs from 1 (untouched) to 0 (empty). */
+  updateResource(id: number, fill: number): void;
   dispose(): void;
 }
 
@@ -49,6 +51,7 @@ export function createMapMeshes(scene: Scene, map: GameMap): MapView {
     ground,
     water,
     removeResource: (id) => resources.remove(id),
+    updateResource: (id, fill) => resources.setFill(id, fill),
     dispose() {
       unsubscribe();
       ground.dispose();
@@ -372,7 +375,10 @@ function templates(scene: Scene): Record<string, Mesh> {
 
 function buildResources(scene: Scene, map: GameMap) {
   const tmpl = templates(scene);
-  const slots = new Map<number, { mesh: Mesh; index: number }>();
+  // where each live resource sits in its template's thin-instance buffer
+  const slots = new Map<number, { mesh: Mesh; index: number; fill?: number }>();
+  // reverse lookup: which resource id is at each index of each mesh
+  const idsAt = new Map<Mesh, number[]>();
   const groups = new Map<string, MapResource[]>();
   for (const r of map.resources) {
     const key = `${r.type}:${r.variant}`;
@@ -380,9 +386,9 @@ function buildResources(scene: Scene, map: GameMap) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(r);
   }
-  const matrixFor = (r: MapResource) =>
+  const matrixFor = (r: MapResource, fill = 1) =>
     Matrix.Compose(
-      new Vector3(r.scale, r.scale, r.scale),
+      new Vector3(r.scale * (0.45 + 0.55 * fill), r.scale * (0.35 + 0.65 * fill), r.scale * (0.45 + 0.55 * fill)),
       Quaternion.FromEulerAngles(0, r.rotation, 0),
       new Vector3(r.x, map.heightAt(r.x, r.z) - 0.05, r.z),
     );
@@ -392,22 +398,52 @@ function buildResources(scene: Scene, map: GameMap) {
       mesh.setEnabled(false);
       continue;
     }
-    const buf = new Float32Array(list.length * 16);
-    list.forEach((r, i) => {
+    const live = list.filter((r) => r.amount > 0);
+    const buf = new Float32Array(Math.max(1, live.length) * 16);
+    live.forEach((r, i) => {
       matrixFor(r).copyToArray(buf, i * 16);
       slots.set(r.id, { mesh, index: i });
     });
+    idsAt.set(mesh, live.map((r) => r.id));
     mesh.thinInstanceSetBuffer('matrix', buf, 16, false);
-    list.forEach((r, i) => {
-      if (r.amount <= 0) mesh.thinInstanceSetMatrixAt(i, Matrix.Scaling(0, 0, 0));
-    });
+    mesh.thinInstanceCount = live.length;
   }
   return {
+    /**
+     * Take a resource off the map for good. The last instance of the same
+     * template moves into its slot and the instance count drops by one, so the
+     * mesh, its shadow and its picking all forget it. (Scaling the instance to
+     * zero hid the mesh but the shadow map kept drawing it.)
+     */
     remove(id: number) {
       const s = slots.get(id);
       if (!s) return;
-      s.mesh.thinInstanceSetMatrixAt(s.index, Matrix.Scaling(0, 0, 0));
       slots.delete(id);
+      const { mesh, index } = s;
+      const ids = idsAt.get(mesh)!;
+      const last = ids.length - 1;
+      const data = mesh._thinInstanceDataStorage.matrixData!;
+      if (index !== last) {
+        data.copyWithin(index * 16, last * 16, last * 16 + 16);
+        const movedId = ids[last];
+        ids[index] = movedId;
+        slots.get(movedId)!.index = index;
+      }
+      ids.pop();
+      mesh.thinInstanceCount = ids.length;
+      mesh.thinInstanceBufferUpdated('matrix');
+      if (!ids.length) mesh.setEnabled(false);
+    },
+    /** Shrink a half-used resource, in 8 steps so the buffer isn't re-sent for every chop. */
+    setFill(id: number, fill: number) {
+      const s = slots.get(id);
+      const r = map.getResource(id);
+      if (!s || !r) return;
+      const step = Math.ceil(Math.max(0, Math.min(1, fill)) * 8) / 8;
+      if (s.fill === step) return;
+      s.fill = step;
+      matrixFor(r, step).copyToArray(s.mesh._thinInstanceDataStorage.matrixData!, s.index * 16);
+      s.mesh.thinInstanceBufferUpdated('matrix');
     },
     dispose() {
       for (const m of Object.values(tmpl)) m.dispose();

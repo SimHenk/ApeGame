@@ -165,6 +165,8 @@ export const KIND_TO_RESOURCE: Record<MapResourceKind, ResourceType> = {
 export class ResourceNode {
   readonly type: ResourceType;
   amount: number;
+  /** What it started with, to show how used up it is. */
+  readonly maxAmount: number;
   readonly x: number;
   readonly z: number;
   readonly cx: number;
@@ -172,6 +174,7 @@ export class ResourceNode {
   constructor(public data: MapResourceData) {
     this.type = KIND_TO_RESOURCE[data.type];
     this.amount = data.amount;
+    this.maxAmount = Math.max(1, (data as { maxAmount?: number }).maxAmount ?? data.amount);
     this.x = data.x;
     this.z = data.z;
     this.cx = Math.floor(data.x);
