@@ -13,6 +13,7 @@ import type { GameMap } from './GameMap';
 import { WATER_LEVEL } from './GameMap';
 import { fbm, smoothstep } from './noise';
 import { getTexture, type TextureKind } from '../style/textures';
+import { tone } from '../style/tone';
 import type { MapResource } from './types';
 
 /** Meshes created for a map. Dispose with `view.dispose()`. */
@@ -172,6 +173,7 @@ function texMat(scene: Scene, kind: TextureKind): StandardMaterial {
 
 /** Give a template part one colour (vertex colours) and a texture. */
 function paint(mesh: Mesh, color: Color3, tex: TextureKind, scene: Scene): Mesh {
+  color = tone(color);
   const n = mesh.getTotalVertices();
   const cols = new Array(n * 4);
   for (let i = 0; i < n; i++) {
@@ -235,7 +237,7 @@ function lumpy(mesh: Mesh, amount: number, seed: number): Mesh {
   return mesh;
 }
 
-function templates(scene: Scene): Record<string, Mesh> {
+export function templates(scene: Scene): Record<string, Mesh> {
   const t: Record<string, Mesh> = {};
   const P = (m: Mesh, hex: string, tex: TextureKind) => paint(m, C(hex), tex, scene);
   const blob = (r: number, seed: number) =>
@@ -243,7 +245,7 @@ function templates(scene: Scene): Record<string, Mesh> {
 
   // jungle tree: chunky curved trunk with round, puffy leaf blobs
   {
-    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 3.2, diameterTop: 0.32, diameterBottom: 0.6, tessellation: 7 }, scene), '#7a5634', 'bark');
+    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 3.2, diameterTop: 0.32, diameterBottom: 0.6, tessellation: 16 }, scene), '#7a5634', 'bark');
     trunk.position.y = 1.6;
     trunk.rotation.z = 0.06;
     const l1 = P(blob(1.55, 1), '#3f8f3a', 'leaf');
@@ -257,11 +259,11 @@ function templates(scene: Scene): Record<string, Mesh> {
   }
   // fern / bush tree: low, wide, three stacked cones
   {
-    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 1.2, diameter: 0.34, tessellation: 6 }, scene), '#6a4a33', 'bark');
+    const trunk = P(MeshBuilder.CreateCylinder('t', { height: 1.2, diameter: 0.34, tessellation: 16 }, scene), '#6a4a33', 'bark');
     trunk.position.y = 0.6;
     const parts = [trunk];
     [[3.0, 1.5, 1.6, '#3f8f3a'], [2.3, 1.3, 2.35, '#4ea544'], [1.5, 1.1, 3.0, '#5cb24f']].forEach(([d, h, y, c]) => {
-      const l = P(MeshBuilder.CreateCylinder('f', { height: h as number, diameterTop: 0.1, diameterBottom: d as number, tessellation: 8 }, scene), c as string, 'leaf');
+      const l = P(MeshBuilder.CreateCylinder('f', { height: h as number, diameterTop: 0.1, diameterBottom: d as number, tessellation: 16 }, scene), c as string, 'leaf');
       l.position.y = y as number;
       parts.push(l);
     });
@@ -271,7 +273,7 @@ function templates(scene: Scene): Record<string, Mesh> {
   {
     const parts: Mesh[] = [];
     for (let i = 0; i < 4; i++) {
-      const seg = P(MeshBuilder.CreateCylinder('t', { height: 1.25, diameterTop: 0.26 - i * 0.02, diameterBottom: 0.36 - i * 0.03, tessellation: 6 }, scene), i % 2 ? '#9a7a52' : '#8d6e4a', 'bark');
+      const seg = P(MeshBuilder.CreateCylinder('t', { height: 1.25, diameterTop: 0.26 - i * 0.02, diameterBottom: 0.36 - i * 0.03, tessellation: 16 }, scene), i % 2 ? '#9a7a52' : '#8d6e4a', 'bark');
       seg.position.set(0.12 * i * i * 0.5, 0.6 + i * 1.12, 0);
       seg.rotation.z = -0.12 * i;
       parts.push(seg);
@@ -285,7 +287,7 @@ function templates(scene: Scene): Record<string, Mesh> {
       parts.push(f);
     }
     for (let i = 0; i < 3; i++) {
-      const nut = P(MeshBuilder.CreateSphere('c', { diameter: 0.3, segments: 2 }, scene), '#6b4a2b', 'grain');
+      const nut = P(MeshBuilder.CreateSphere('c', { diameter: 0.3, segments: 10 }, scene), '#6b4a2b', 'grain');
       nut.position.set(0.85 + Math.cos(i * 2.1) * 0.25, 4.15, Math.sin(i * 2.1) * 0.25);
       parts.push(nut);
     }
@@ -329,7 +331,7 @@ function templates(scene: Scene): Record<string, Mesh> {
     const parts: Mesh[] = [b, b2];
     for (let i = 0; i < 8; i++) {
       const a = i * 2.4;
-      const berry = P(MeshBuilder.CreateSphere('be', { diameter: 0.28, segments: 2 }, scene), i % 3 ? '#e0245e' : '#8e24aa', 'grain');
+      const berry = P(MeshBuilder.CreateSphere('be', { diameter: 0.28, segments: 10 }, scene), i % 3 ? '#e0245e' : '#8e24aa', 'grain');
       berry.position.set(Math.cos(a) * 0.75, 0.4 + (i % 3) * 0.22, Math.sin(a) * 0.75);
       parts.push(berry);
     }
@@ -340,9 +342,9 @@ function templates(scene: Scene): Record<string, Mesh> {
     const body = P(blob(0.62, 9), '#6d4c41', 'fur');
     body.scaling.set(1.25, 0.85, 0.9);
     body.position.y = 0.7;
-    const head = P(MeshBuilder.CreateSphere('a', { diameter: 0.62, segments: 5 }, scene), '#5d4037', 'fur');
+    const head = P(MeshBuilder.CreateSphere('a', { diameter: 0.62, segments: 10 }, scene), '#5d4037', 'fur');
     head.position.set(0.8, 0.72, 0);
-    const snout = P(MeshBuilder.CreateCylinder('a', { height: 0.22, diameter: 0.3, tessellation: 8 }, scene), '#f4a7b9', 'grain');
+    const snout = P(MeshBuilder.CreateCylinder('a', { height: 0.22, diameter: 0.3, tessellation: 16 }, scene), '#f4a7b9', 'grain');
     snout.rotation.z = Math.PI / 2;
     snout.position.set(1.12, 0.66, 0);
     const parts = [body, head, snout];
@@ -355,7 +357,7 @@ function templates(scene: Scene): Record<string, Mesh> {
       parts.push(tusk, ear);
     }
     for (const [lx, lz] of [[0.38, 0.22], [0.38, -0.22], [-0.38, 0.22], [-0.38, -0.22]]) {
-      const leg = P(MeshBuilder.CreateCylinder('a', { height: 0.4, diameter: 0.16, tessellation: 6 }, scene), '#4e342e', 'fur');
+      const leg = P(MeshBuilder.CreateCylinder('a', { height: 0.4, diameter: 0.16, tessellation: 16 }, scene), '#4e342e', 'fur');
       leg.position.set(lx, 0.2, lz);
       parts.push(leg);
     }
@@ -366,7 +368,7 @@ function templates(scene: Scene): Record<string, Mesh> {
     const shell = P(blob(0.7, 10), '#5f8f31', 'stone');
     shell.scaling.y = 0.55;
     shell.position.y = 0.3;
-    const head = P(MeshBuilder.CreateSphere('h', { diameter: 0.42, segments: 5 }, scene), '#9ccc65', 'grain');
+    const head = P(MeshBuilder.CreateSphere('h', { diameter: 0.42, segments: 10 }, scene), '#9ccc65', 'grain');
     head.position.set(0.8, 0.3, 0);
     t['animal:turtle'] = merge('animal-turtle', [shell, head]);
   }

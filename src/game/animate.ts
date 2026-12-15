@@ -171,18 +171,28 @@ export function animateUnit(u: Unit, dt: number) {
     case 'walk':
     case 'carry': {
       rig.walkPhase += dt * u.def.speed * 3.3;
-      const s = Math.sin(rig.walkPhase);
-      p.legs = [-s * 0.75, s * 0.75];
-      p.arms = [s * 0.65, -s * 0.65];
-      p.bodyY = Math.abs(Math.cos(rig.walkPhase)) * 0.09;
-      p.waddle = s * 0.1;
-      p.lean = 0.08;
-      p.headY = s * 0.08;
-      if (hasSpear) p.arms[1] = -0.9 - s * 0.1;
+      const ph = rig.walkPhase;
+      const s = Math.sin(ph);
+      const c = Math.cos(ph);
+      // goofy strut: leaning back, legs kicking out in front, bow-legged waddle,
+      // bouncy steps, flappy arms and a wobbly head
+      p.legs = [-0.45 - s * 0.8, -0.45 + s * 0.8];
+      p.legsZ = 0.16;
+      p.arms = [s * 0.9, -s * 0.9];
+      p.armsZ = [-0.45 - Math.abs(s) * 0.35, 0.45 + Math.abs(c) * 0.35];
+      p.bodyY = Math.abs(c) * 0.2;
+      p.waddle = s * 0.26;
+      p.lean = -0.28;
+      p.headX = 0.12 + Math.sin(ph * 2 + 1.2) * 0.15;
+      p.headY = Math.sin(ph - 0.9) * 0.22;
+      if (hasSpear) {
+        p.arms[1] = -1.0 - s * 0.2;
+        p.armsZ[1] = 0.3;
+      }
       if (act === 'carry') {
         p.arms = [-2.75 + s * 0.06, -2.75 - s * 0.06];
         p.armsZ = [-0.22, 0.22];
-        p.lean = 0.02;
+        p.lean = -0.12;
         tool = 'none';
       }
       break;

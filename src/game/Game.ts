@@ -59,7 +59,7 @@ export class Game {
     opts: GameOptions,
   ) {
     const scene = (this.scene = new Scene(engine));
-    scene.clearColor = new Color4(0.55, 0.74, 0.9, 1);
+    scene.clearColor = new Color4(0.55, 0.77, 0.92, 1);
     scene.ambientColor = new Color3(0.3, 0.3, 0.3);
     const hemi = new HemisphericLight('hemi', new Vector3(0.2, 1, -0.3), scene);
     hemi.intensity = 0.65;
