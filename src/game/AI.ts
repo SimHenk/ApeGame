@@ -4,8 +4,9 @@ import type { Point } from './Grid';
 import type { Cost, ResourceType } from '../data/types';
 
 /**
- * A simple computer opponent: grows its economy, builds a Weapon Hut,
- * arms gatherers into warriors and attacks in growing waves. Defends its base when hit.
+ * A simple computer opponent: grows its economy, builds an Armory to make
+ * spears and a Barracks to train a mixed army of Spear Throwers, Clubbers and
+ * Spear Carriers, then attacks in growing waves. Defends its base when hit.
  */
 export class AIController {
   private timer = 0;
@@ -74,18 +75,18 @@ export class AIController {
     const unfinishedHut = buildings.some((b) => b.def.id === 'hut' && !b.complete);
     if (popFree <= 2 && !unfinishedHut && g.popCap(p) < 200) this.build('hut', hall, workers, 1);
 
-    // --- workers: everyone starts as a gatherer, warriors are made from them,
-    // so keep training gatherers past what the economy needs
+    // --- workers: the army is trained at the Barracks, so only train what the economy needs
     const targetWorkers = g.time < 300 ? 14 : 18;
     const targetArmy = g.time < 300 ? 4 : g.time < 600 ? 10 : 20;
     for (const b of buildings) {
       if (!b.complete || !b.def.trains?.includes(f.worker)) continue;
-      if (b.queue.length === 0 && workers.length + warriors.length + queued(f.worker) < targetWorkers + targetArmy) g.enqueue(b, 'unit', f.worker);
+      if (b.queue.length === 0 && workers.length + queued(f.worker) < targetWorkers) g.enqueue(b, 'unit', f.worker);
     }
 
     // --- build order
     if (workers.length >= 6 && count('farm') < Math.min(3, Math.floor(workers.length / 4))) this.build('farm', hall, workers, 1);
-    if (workers.length >= 7 && count('warLodge') < 1) this.build('warLodge', hall, workers, 2);
+    if (f.buildings.armory && workers.length >= 7 && count('armory') < 1) this.build('armory', hall, workers, 2);
+    if (f.buildings.barracks && workers.length >= 8 && count('armory') > 0 && count('barracks') < 1) this.build('barracks', hall, workers, 2);
 
     // --- storage: build a Storehouse when something is close to full
     const cap = g.storageCap(p);
@@ -112,11 +113,12 @@ export class AIController {
     }
 
     // --- towers: one once we have an army going, a second later; keep them loaded
-    if (f.buildings.tower && count('warLodge') > 0 && g.time > 360 && count('tower') < (g.time > 720 ? 2 : 1) && p.resources.stone >= 80) this.build('tower', hall, workers, 1);
+    if (f.buildings.tower && count('barracks') > 0 && g.time > 360 && count('tower') < (g.time > 720 ? 2 : 1) && p.resources.stone >= 80) this.build('tower', hall, workers, 1);
     for (const t of buildings.filter((b) => b.def.tower && b.complete)) {
       const td = t.def.tower!;
       if (t.stones < td.stoneLoad && p.resources.stone >= td.stoneLoad + 40) g.loadTower(t, 'stones');
-      if (t.spears < 2 && canSpend(g.towerSpearCost(t)) && p.resources.wood > 150) g.loadTower(t, 'spears');
+      // only spare spears go into towers: keep 4 for training and refills
+      if (t.spears < 2 && p.spears > 4) g.loadTower(t, 'spears');
       if (!t.garrison || !t.garrison.alive) {
         const guard = units.find((u) => u.def.maxSpears && u.order.type === 'idle' && Math.hypot(u.x - t.x, u.z - t.z) < 40);
         if (guard) g.orderGarrison(guard, t);
@@ -136,8 +138,8 @@ export class AIController {
       want.wood = 0.45;
       want.stone = 0.25;
     }
-    // iron for better weapons once there is a Weapon Hut
-    if (count('warLodge') > 0 && workers.length >= 10 && p.resources.iron < 150) {
+    // iron for better weapons once there is an Armory
+    if (count('armory') > 0 && workers.length >= 10 && p.resources.iron < 150) {
       want.iron = 0.12;
       want.wood -= 0.06;
       want.stone -= 0.06;
@@ -177,40 +179,49 @@ export class AIController {
       if (w && node) g.orderGather([w], node);
     }
 
-    // --- research
-    const lodges = buildings.filter((b) => b.def.id === 'warLodge' && b.complete);
-    if (lodges.length && !p.upgrades.has('flintTips') && queued('flintTips') === 0 && army.length >= 4 && p.resources.stone >= 160) {
-      g.enqueue(lodges[0], 'upgrade', 'flintTips');
+    // --- Armory: research, and keep the spear stock up
+    const armories = buildings.filter((b) => b.def.spearStore && b.complete);
+    if (armories.length && !p.upgrades.has('flintTips') && queued('flintTips') === 0 && army.length >= 4 && p.resources.stone >= 160) {
+      g.enqueue(armories[0], 'upgrade', 'flintTips');
     }
-    if (lodges.length && f.upgrades.ironTips && !p.upgrades.has('ironTips') && queued('ironTips') === 0 && army.length >= 6 && canSpend(f.upgrades.ironTips.cost)) {
-      g.enqueue(lodges[lodges.length - 1], 'upgrade', 'ironTips');
+    if (armories.length && f.upgrades.ironTips && !p.upgrades.has('ironTips') && queued('ironTips') === 0 && army.length >= 6 && canSpend(f.upgrades.ironTips.cost)) {
+      g.enqueue(armories[armories.length - 1], 'upgrade', 'ironTips');
+    }
+    const spearThrowers = warriors.filter((u) => u.def.maxSpears);
+    // spears wanted in stock: a few for new throwers, plus refills for the ones that threw theirs
+    const empty = spearThrowers.filter((u) => u.spears <= 0).length;
+    const wantStock = Math.min(25, 4 + empty + carriers.length * 3);
+    const spearsComing = armories.reduce((n, b) => n + b.queue.filter((q) => q.kind === 'spears').length * (b.def.makesSpears?.count ?? 0), 0);
+    for (const b of armories) {
+      const make = b.def.makesSpears;
+      if (!make || b.queue.length >= 2 || p.spears + spearsComing >= wantStock) continue;
+      if (canSpend(make.cost)) g.enqueue(b, 'spears', 'spears');
+      break;
     }
     // every third spear warrior keeps the spear and fights in melee, the rest throw
     for (const u of warriors) if (u.def.melee) u.stance = u.id % 3 === 0 ? 'melee' : 'throw';
 
-    // --- army: arm spare gatherers at the Weapon Hut, a couple at a time
-    const warriorDefs = Object.values(f.units).filter((d) => d.armedFrom === f.worker && d.warrior);
-    const carrierDef = Object.values(f.units).find((d) => d.armedFrom === f.worker && d.spearBag);
-    if (lodges.length && warriorDefs.length) {
-      // one Spear Carrier for every 4 warriors, at most 3
-      const wantCarriers = carrierDef ? Math.min(3, Math.floor(warriors.length / 4)) : 0;
-      const carriersComing = workers.filter((u) => u.order.type === 'arm' && u.order.into === carrierDef?.id).length;
-      const into = carrierDef && carriers.length + carriersComing < wantCarriers ? carrierDef : warriorDefs[0];
-      const arming = workers.filter((u) => u.order.type === 'arm');
-      const minWorkers = g.time < 300 ? 8 : 12;
-      const underAttack = !!this.lastThreat && g.time - this.lastThreat.time < 10;
-      const spare = workers.length - arming.length - (underAttack ? 4 : minWorkers);
-      let budget = Math.min(spare, 2 - arming.length, into === carrierDef ? 1 : targetArmy - warriors.length);
-      // pay later on arrival, so only send as many as we can afford right now
-      while (budget > 0 && canSpend(scaleCost(into.cost, arming.length + 1))) {
-        const pick = workers
-          .filter((u) => u.order.type !== 'build' && u.order.type !== 'arm')
-          // prefer empty-handed gatherers close to the hut
-          .sort((a, b) => lodges[0].edgeDistance(a) + a.carryAmount * 3 - (lodges[0].edgeDistance(b) + b.carryAmount * 3))[0];
-        if (!pick) break;
-        g.orderArm([pick], into.id);
-        arming.push(pick);
-        budget--;
+    // --- army: train a mix at the Barracks. Roughly 2 Spear Throwers per Clubber,
+    // and one Spear Carrier for every 4 throwers (at most 3)
+    const barracks = buildings.filter((b) => b.complete && b.def.trains?.some((id) => f.units[id].warrior));
+    if (barracks.length) {
+      const inQueue = (id: string) => queued(id);
+      const trainable = barracks.flatMap((b) => b.def.trains ?? []).map((id) => f.units[id]);
+      const throwerDef = trainable.find((d) => d.maxSpears && d.warrior);
+      const clubDef = trainable.find((d) => d.warrior && !d.maxSpears && !d.unique);
+      const carrierDef = trainable.find((d) => d.spearBag);
+      const nThrowers = spearThrowers.length + (throwerDef ? inQueue(throwerDef.id) : 0);
+      const nClubs = warriors.filter((u) => u.def === clubDef).length + (clubDef ? inQueue(clubDef.id) : 0);
+      const nCarriers = carriers.length + (carrierDef ? inQueue(carrierDef.id) : 0);
+      const armyQueued = barracks.reduce((n, b) => n + b.queue.length, 0);
+      if (warriors.length + armyQueued < targetArmy) {
+        let pick = null;
+        if (carrierDef && nCarriers < Math.min(3, Math.floor(nThrowers / 4))) pick = carrierDef;
+        else if (throwerDef && (!clubDef || nThrowers < nClubs * 2) && p.spears > (empty > 0 ? 1 : 0)) pick = throwerDef;
+        else if (clubDef) pick = clubDef;
+        else if (throwerDef) pick = throwerDef;
+        const b = barracks.filter((x) => x.queue.length < 2).sort((x, y) => x.queue.length - y.queue.length)[0];
+        if (pick && b && popFree >= pick.pop && canSpend(pick.cost)) g.enqueue(b, 'unit', pick.id);
       }
     }
 
@@ -284,14 +295,8 @@ export class AIController {
   }
 }
 
-function scaleCost(c: Cost, n: number): Cost {
-  const out: Cost = {};
-  for (const k of Object.keys(c) as ResourceType[]) out[k] = (c[k] ?? 0) * n;
-  return out;
-}
-
 function addCost(a: Cost, b: Cost): Cost {
   const out: Cost = { ...a };
-  for (const k of Object.keys(b) as ResourceType[]) out[k] = (out[k] ?? 0) + (b[k] ?? 0);
+  for (const k of Object.keys(b) as (keyof Cost)[]) out[k] = (out[k] ?? 0) + (b[k] ?? 0);
   return out;
 }

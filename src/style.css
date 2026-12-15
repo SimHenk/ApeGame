@@ -31,6 +31,10 @@ button { font-family: inherit; }
 .topbar .res b { min-width: 40px; }
 .topbar .res b.warn { color: #ff7b6b; }
 .topbar .res b.full { color: #ffd24a; }
+.topbar .res b small { font-size: 13px; font-weight: 600; opacity: 0.6; margin-left: 1px; }
+.topbar .res b .rate { font-size: 14px; margin-left: 4px; }
+.topbar .res b .rate.neg { color: #ff9b8b; }
+.topbar .res b .rate.pos { color: #9be38b; }
 .topbar .spacer { flex: 1; }
 .help-btn { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #a07a46; background: #5a3f28; color: #ffd98a; font-weight: bold; cursor: pointer; }
 

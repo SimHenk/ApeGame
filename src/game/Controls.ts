@@ -327,7 +327,7 @@ export class Controls {
       return;
     }
     const b = sel[0];
-    if (b instanceof Building && b.owner === this.game.human && (b.def.trains?.length || b.def.arms?.length)) {
+    if (b instanceof Building && b.owner === this.game.human && b.def.trains?.length) {
       b.rally = pick.point;
       b.rallyNode = pick.node;
       if (pick.node) this.game.flasher.flashNode(pick.node);

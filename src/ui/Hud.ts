@@ -1,5 +1,5 @@
 import type { Cost, ResourceType } from '../data/types';
-import { RESOURCE_TYPES } from '../data/types';
+import { COST_KEYS, RESOURCE_TYPES } from '../data/types';
 import { Building, Unit } from '../game/entities';
 import type { Controls } from '../game/Controls';
 import type { Game } from '../game/Game';
@@ -13,12 +13,12 @@ interface Command {
   run: () => void;
 }
 
-const ICON: Record<ResourceType, string> = { wood: '🪵', stone: '🪨', food: '🍖', iron: '⛓️' };
+const ICON: Record<ResourceType | 'spears', string> = { wood: '🪵', stone: '🪨', food: '🍖', iron: '⛓️', spears: '🗡️' };
 
 /** The on-screen panels: resources, minimap, selection info and command buttons. */
 export class Hud {
   private root: HTMLElement;
-  private resEls = {} as Record<ResourceType | 'pop' | 'time', HTMLElement>;
+  private resEls = {} as Record<ResourceType | 'spears' | 'pop' | 'time', HTMLElement>;
   private infoEl: HTMLElement;
   private cmdEl: HTMLElement;
   private toastEl: HTMLElement;
@@ -41,6 +41,7 @@ export class Hud {
     this.root.innerHTML = `
       <div class="topbar">
         ${RESOURCE_TYPES.map((r) => `<div class="res" title="${r}"><span>${ICON[r]}</span><b data-res="${r}">0</b></div>`).join('')}
+        <div class="res" title="Spear stock: made at the Armory. Used to train Spear Throwers, refill spears and load towers."><span>${ICON.spears}</span><b data-res="spears">0</b></div>
         <div class="res" title="Population (build Huts for more)"><span>👥</span><b data-res="pop">0</b></div>
         <div class="spacer"></div>
         <div class="res time"><b data-res="time">0:00</b></div>
@@ -64,7 +65,7 @@ export class Hud {
           <li><b>S</b> stop &nbsp; <b>Esc</b> cancel</li>
           <li><b>Q W E R</b> use the buttons in the command panel</li>
           <li><b>F</b> with Spear Throwers selected: switch between throwing (one-shot, spear is lost) and melee (keeps the spear)</li>
-          <li><b>D</b> / <b>C</b> with gatherers selected: send them to the Weapon Hut to become Spear Throwers / Spear Carriers</li>
+          <li><b>Armory</b> makes spears for your 🗡️ stock. <b>Barracks</b> trains Spear Throwers (1 spear each), Clubbers and Spear Carriers</li>
           <li><b>Drag a box</b> around units to select them all</li>
           <li><b>Ctrl + 1–9</b> make a group, <b>Shift + 1–9</b> add to it, <b>1–9</b> select it (twice: jump there). Or use the group bar above the minimap</li>
           <li><b>Arrow keys</b>, screen edge or <b>middle mouse drag</b>: move the camera. <b>Wheel</b>: zoom</li>
@@ -112,20 +113,29 @@ export class Hud {
     const p = this.game.human;
     const store = this.game.storageCap(p);
     for (const r of RESOURCE_TYPES) {
-      this.resEls[r].textContent = String(Math.floor(p.resources[r]));
+      const have = Math.floor(p.resources[r]);
+      setHtml(this.resEls[r], `${have}<small>/${store}</small>`);
       this.resEls[r].classList.toggle('full', p.resources[r] >= store);
-      this.resEls[r].parentElement!.title = `${r}: ${Math.floor(p.resources[r])} of ${store} storage. Build a Storehouse for more room.`;
+      this.resEls[r].parentElement!.title = `${r}: ${have} of ${store} storage. Build a Storehouse for more room.`;
     }
+    this.resEls.spears.textContent = String(p.spears);
     const used = this.game.popUsed(p);
     const cap = this.game.popCap(p);
     this.resEls.pop.textContent = `${used}/${cap}`;
     this.resEls.pop.classList.toggle('warn', used >= cap);
-    // hunger: show how fast the tribe eats, and warn when food is about to run out
+    // food per minute: what the Farms make minus what the tribe eats
     const eat = Math.round(this.game.foodUpkeepPerMinute(p));
+    const grow = Math.round(this.game.foodIncomePerMinute(p));
+    const net = grow - eat;
+    const food = Math.floor(p.resources.food);
     const foodBox = this.resEls.food.parentElement!;
-    foodBox.title = `Food: ${Math.floor(p.resources.food)} of ${store} storage. Your tribe eats ${eat} per minute. With no food, everyone starves and gets hurt.`;
-    this.resEls.food.textContent = `${Math.floor(p.resources.food)}${eat ? ` (−${eat}/min)` : ''}`;
-    this.resEls.food.classList.toggle('warn', p.resources.food < eat);
+    foodBox.title =
+      `Food: ${food} of ${store} storage.\n` +
+      `Farms make +${grow} per minute, your tribe eats −${eat} per minute: ${net >= 0 ? '+' : '−'}${Math.abs(net)} per minute.\n` +
+      `Gathering berries and hunting comes on top. With no food, everyone starves and gets hurt.`;
+    const rate = eat || grow ? ` <span class="rate ${net < 0 ? 'neg' : 'pos'}">(${net < 0 ? '−' : '+'}${Math.abs(net)}/min)</span>` : '';
+    setHtml(this.resEls.food, `${food}<small>/${store}</small>${rate}`);
+    this.resEls.food.classList.toggle('warn', net < 0 && p.resources.food < -net);
     const t = Math.floor(this.game.time);
     this.resEls.time.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     this.refreshTimer -= dt;
@@ -229,24 +239,17 @@ export class Hud {
           });
         }
       }
-      // arm selected gatherers into warriors (needs a finished Weapon Hut)
-      for (const into of Object.values(f.units).filter((d) => d.armedFrom)) {
-        const takers = units.filter((u) => u.def.id === into.armedFrom);
-        if (!takers.length) continue;
-        const hasHut = g.armingBuildings(p, into.id).length > 0;
-        if (!hasHut) continue; // only once there is a Weapon Hut, to keep the panel short
-        const hutName = Object.values(f.buildings).find((b) => b.arms?.includes(into.id))?.name ?? 'weapon building';
+      // spear units and carriers: fetch spears from the stock at the Armory
+      const refill = units.filter((u) => g.spearCapacity(u) > 0 && u.spears < g.spearCapacity(u));
+      if (refill.length && g.spearStores(p).length) {
         out.push({
-          label: `Make ${into.name}`,
-          hotkey: into.armHotkey ?? 'D',
-          cost: into.cost,
-          tip: hasHut
-            ? `Walk to the ${hutName} and pick up weapons. Cost is per unit. ${into.description}`
-            : `Build a ${hutName} first. ${into.description}`,
-          enabled: hasHut && g.canAfford(p, into.cost),
+          label: 'Get spears',
+          hotkey: 'D',
+          tip: 'Walk to the Armory and take spears from your stock.',
+          enabled: p.spears > 0,
           run: () => {
-            const n = g.orderArm(takers, into.id);
-            if (!n) this.toast(`Build a ${hutName} first`);
+            g.orderRestock(refill);
+            this.refresh(true);
           },
         });
       }
@@ -288,20 +291,17 @@ export class Hud {
           },
         });
       }
-      for (const id of b.def.arms ?? []) {
-        const def = f.units[id];
-        const from = def.armedFrom ? f.units[def.armedFrom] : null;
-        if (!from) continue;
+      const make = b.def.makesSpears;
+      if (make) {
         out.push({
-          label: `Arm a ${from.name}`,
-          hotkey: def.hotkey,
-          cost: def.cost,
-          tip: `Call the nearest ${from.name} here to become a ${def.name}. ${def.description} HP ${def.hp}.`,
-          enabled: g.canAfford(p, def.cost),
+          label: `Make ${make.count} spears`,
+          hotkey: make.hotkey,
+          cost: make.cost,
+          tip: `Adds ${make.count} spears to your stock (${make.time}s). You have ${p.spears}.`,
+          enabled: g.canAfford(p, make.cost) && b.queue.length < 5,
           run: () => {
-            const pick = this.pickForArming(b, from.id);
-            if (!pick) this.toast(`No free ${from.name} to arm`);
-            else g.orderArm([pick], id, b);
+            const err = g.enqueue(b, 'spears', 'spears');
+            if (err) this.toast(err);
             this.refresh(true);
           },
         });
@@ -320,13 +320,12 @@ export class Hud {
             this.refresh(true);
           },
         });
-        const spearCost = g.towerSpearCost(b);
         out.push({
           label: 'Load spears',
           hotkey: 'W',
-          cost: spearCost,
-          tip: `Load ${t.spearLoad} spears (max ${t.maxSpears}). A Spear Thrower inside throws them from up high: one-shot kills, range +${t.spearRangeBonus}. Right click the tower with a Spear Thrower to put it inside.`,
-          enabled: b.spears < t.maxSpears && g.canAfford(p, spearCost),
+          cost: { spears: Math.min(t.spearLoad, t.maxSpears - b.spears) },
+          tip: `Load up to ${t.spearLoad} spears from your stock (max ${t.maxSpears}). A Spear Thrower inside throws them from up high: one-shot kills, range +${t.spearRangeBonus}. Right click the tower with a Spear Thrower to put it inside.`,
+          enabled: b.spears < t.maxSpears && p.spears > 0,
           run: () => {
             const err = g.loadTower(b, 'spears');
             if (err) this.toast(err);
@@ -366,22 +365,6 @@ export class Hud {
       }
     }
     return out;
-  }
-
-  /** Nearest unit of a type that isn't busy building or already being armed. Idle ones first. */
-  private pickForArming(b: Building, fromId: string): Unit | null {
-    const g = this.game;
-    let best: Unit | null = null;
-    let bestScore = Infinity;
-    for (const u of g.unitsOf(g.human)) {
-      if (u.def.id !== fromId || u.order.type === 'build' || u.order.type === 'arm') continue;
-      const score = b.edgeDistance(u) + (u.order.type === 'idle' ? 0 : 30);
-      if (score < bestScore) {
-        bestScore = score;
-        best = u;
-      }
-    }
-    return best;
   }
 
   private renderCommands() {
@@ -463,7 +446,7 @@ export class Hud {
     else if (own && b.queue.length) {
       const first = b.queue[0];
       const f = b.owner.faction;
-      const name = (q: typeof first) => (q.kind === 'unit' ? f.units[q.id].name : f.upgrades[q.id].name);
+      const name = (q: typeof first) => (q.kind === 'spears' ? `${b.def.makesSpears?.count ?? ''} spears` : q.kind === 'unit' ? f.units[q.id].name : f.upgrades[q.id].name);
       const blocked = g.isHousingBlocked(b);
       extra = `<div class="queue">
         ${b.queue
@@ -474,9 +457,9 @@ export class Hud {
           )
           .join('')}
         </div>${blocked ? '<div class="desc warn">Not enough room. Build more Huts!</div>' : ''}`;
-    } else if (own && b.def.arms?.length) {
-      const coming = g.unitsOf(g.human).filter((u) => u.order.type === 'arm' && u.order.building === b).length;
-      extra = `<div class="desc">${b.def.description}</div>${coming ? `<div class="desc">${coming} on the way to get armed</div>` : ''}`;
+    } else if (own && b.def.spearStore) {
+      const coming = g.unitsOf(g.human).filter((u) => u.order.type === 'restock' && u.order.building === b).length;
+      extra = `<div class="desc">${b.def.description}</div><div class="desc">🗡️ ${g.human.spears} spears in stock${coming ? ` · ${coming} coming to pick some up` : ''}</div>`;
     } else if (own && b.def.tower) {
       const t = b.def.tower;
       const gar = b.garrison && b.garrison.alive ? b.garrison : null;
@@ -589,9 +572,16 @@ export class Hud {
   }
 }
 
+/** Set an element's HTML only when it changed, so the top bar isn't rebuilt every frame. */
+function setHtml(el: HTMLElement, html: string) {
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
+}
+
 function costText(c: Cost) {
-  return RESOURCE_TYPES.filter((r) => c[r])
-    .map((r) => `${ICON[r]}${c[r]}`)
+  return COST_KEYS.filter((k) => c[k])
+    .map((k) => `${ICON[k]}${c[k]}`)
     .join(' ');
 }
 
@@ -610,9 +600,8 @@ function describeOrder(u: Unit): string {
       return 'Bringing goods home';
     case 'build':
       return `Building ${o.building.def.name}`;
-    case 'arm':
-      if (o.into === u.def.id) return o.paid ? 'Getting a new spear' : `Walking to the ${o.building.def.name} for a new spear`;
-      return o.paid ? `Getting armed at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for weapons`;
+    case 'restock':
+      return o.taken ? `Picking up spears at the ${o.building.def.name}` : `Walking to the ${o.building.def.name} for spears`;
     case 'resupply':
       return 'Bringing spears to a Spear Thrower';
     case 'garrison':
