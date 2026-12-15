@@ -92,8 +92,11 @@ export class MeshFactory {
     const skin = '#d4a072';
     const hide = '#9a6a3c';
     const hair = '#3b2616';
-    const warrior = look === 'spear' || look === 'archer' || look === 'leader';
+    const warrior = look === 'spear' || look === 'archer' || look === 'leader' || look === 'clubber';
     const leader = look === 'leader';
+    // Clubber (placeholder look): a stockier warrior with the Leader's club, no spears
+    const clubber = look === 'clubber';
+    if (clubber) root.scaling.scaleInPlace(1.12);
     if (leader) root.scaling.scaleInPlace(1.35);
 
     // legs: pivot at the hip, short and stubby with big flat feet
@@ -201,7 +204,7 @@ export class MeshFactory {
     }
     let spear: TransformNode | null = null;
     let backSpears: TransformNode | null = null;
-    if (leader) {
+    if (leader || clubber) {
       // a big knobbly club (stored in the spear slot so the spear poses hold it)
       spear = node('club', tool, 0, 0, 0);
       const h = this.part(MeshBuilder.CreateCylinder('clubhandle', { height: 0.8, diameterTop: 0.11, diameterBottom: 0.06, tessellation: 6 }, s), spear, '#6a4a33', new Vector3(0, 0, 0.32), 'bark');
@@ -274,7 +277,7 @@ export class MeshFactory {
     }
     for (const n of Object.values(loads)) n.setEnabled(false);
 
-    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, backSpears, bagSpears, alwaysArmed: leader, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
+    const rig: UnitRig = { body, head, legs: legs as [TransformNode, TransformNode], arms: arms as [TransformNode, TransformNode], axe, hammer, spear, backSpears, bagSpears, alwaysArmed: leader || clubber, loads, walkPhase: Math.random() * 6, workPhase: Math.random(), lastBeat: 0 };
     return { root, body, tool, carry, rig };
   }
 
@@ -338,6 +341,29 @@ export class MeshFactory {
           this.part(MeshBuilder.CreateSphere('skull', { diameter: 0.5, segments: 5 }, s), root, '#e8e0c8', new Vector3(side * (half - 0.3), 3.3, -half + 0.4));
         }
         this.flag(root, team, new Vector3(0, 4.2, 0), 1.8);
+        break;
+      }
+      case 'armory': {
+        // placeholder: an open-sided shed with a workbench and a big rack of spears
+        for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          this.part(MeshBuilder.CreateCylinder('post', { height: 2.2, diameter: 0.25, tessellation: 5 }, s), root, wood, new Vector3(x * (half - 0.5), 1.1, z * (half - 0.5)));
+        }
+        const roof = this.part(MeshBuilder.CreateCylinder('roof', { height: 1.4, diameterTop: 0, diameterBottom: (size - 0.2) * 1.414, tessellation: 4 }, s), root, thatch, new Vector3(0, 2.9, 0));
+        roof.rotation.y = Math.PI / 4;
+        this.part(MeshBuilder.CreateBox('bench', { width: size - 2, height: 0.6, depth: 0.9 }, s), root, '#6e4a2a', new Vector3(0, 0.3, 0.6));
+        this.part(MeshBuilder.CreateSphere('flint', { diameter: 0.5, segments: 4 }, s), root, stone, new Vector3(0.6, 0.75, 0.6));
+        // spear rack at the front: a cross bar and a row of leaning spears
+        const rackZ = -half + 0.7;
+        const bar = this.part(MeshBuilder.CreateCylinder('rackbar', { height: size - 1.4, diameter: 0.14, tessellation: 5 }, s), root, wood, new Vector3(0, 1.2, rackZ));
+        bar.rotation.z = Math.PI / 2;
+        for (let i = 0; i < 7; i++) {
+          const x = -half + 1 + i * ((size - 2) / 6);
+          const shaft = this.part(MeshBuilder.CreateCylinder('rackspear', { height: 2.2, diameter: 0.07, tessellation: 4 }, s), root, '#7a5534', new Vector3(x, 1.05, rackZ - 0.15));
+          shaft.rotation.x = -0.2;
+          const tip = this.part(MeshBuilder.CreateCylinder('racktip', { height: 0.3, diameterTop: 0, diameterBottom: 0.14, tessellation: 4 }, s), root, '#d8d2c4', new Vector3(x, 2.2, rackZ - 0.38));
+          tip.rotation.x = -0.2;
+        }
+        this.flag(root, team, new Vector3(half - 0.5, 3.2, half - 0.5), 1.4);
         break;
       }
       case 'tower': {
