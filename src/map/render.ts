@@ -232,7 +232,7 @@ function lumpy(mesh: Mesh, amount: number, seed: number): Mesh {
   return mesh;
 }
 
-function templates(scene: Scene): Record<string, Mesh> {
+export function templates(scene: Scene): Record<string, Mesh> {
   const t: Record<string, Mesh> = {};
   const P = (m: Mesh, hex: string, tex: TextureKind) => paint(m, C(hex), tex, scene);
   const blob = (r: number, seed: number) =>
