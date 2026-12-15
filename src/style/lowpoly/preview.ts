@@ -31,7 +31,7 @@ import { fbm } from '../../map/noise';
 import { getTexture } from '../textures';
 import type { UnitLook } from '../../data/types';
 
-type StyleId = 'current' | 'faceted' | 'gem' | 'blocky';
+type StyleId = 'current' | 'faceted' | 'gem' | 'blocky' | 'clay' | 'soft' | 'toon';
 
 interface StyleDef {
   title: string;
@@ -49,12 +49,20 @@ interface StyleDef {
   saturation: number;
   warmth: number;
   sky: string;
+  /** raise detail to at least this (smooth styles) */
+  minSphere?: number;
+  minCyl?: number;
+  minIco?: number;
+  outline?: boolean;
 }
 
 const STYLES: Record<StyleId, StyleDef> = {
   current: { title: 'Current look', sphere: 99, cyl: 99, torus: 99, ico: 99, boxes: false, flat: false, textures: true, groundStep: 2, terraces: false, saturation: 1, warmth: 0, sky: '#8cbde6' },
   faceted: { title: 'A. Faceted', sphere: 4, cyl: 6, torus: 6, ico: 2, boxes: false, flat: true, textures: false, groundStep: 3, terraces: false, saturation: 1.05, warmth: 0.02, sky: '#9ccbe8' },
   gem: { title: 'B. Ultra-low', sphere: 2, cyl: 5, torus: 4, ico: 1, boxes: false, flat: true, textures: false, groundStep: 5, terraces: false, saturation: 1.3, warmth: 0.06, sky: '#f3d9a8' },
+  clay: { title: 'D. Smooth clay', sphere: 99, cyl: 99, torus: 99, ico: 99, minSphere: 10, minCyl: 16, boxes: false, flat: false, textures: false, groundStep: 1, terraces: false, saturation: 1.05, warmth: 0.02, sky: '#9fd0ee' },
+  soft: { title: 'E. Smooth + soft textures', sphere: 99, cyl: 99, torus: 99, ico: 99, minSphere: 10, minCyl: 16, boxes: false, flat: false, textures: true, groundStep: 1, terraces: false, saturation: 1.1, warmth: 0.03, sky: '#8cc4ea' },
+  toon: { title: 'F. Smooth cartoon (outlines)', sphere: 99, cyl: 99, torus: 99, ico: 99, minSphere: 10, minCyl: 16, outline: true, boxes: false, flat: false, textures: false, groundStep: 1, terraces: false, saturation: 1.3, warmth: 0.02, sky: '#7ec8f2' },
   blocky: { title: 'C. Blocky', sphere: 2, cyl: 4, torus: 4, ico: 1, boxes: true, flat: true, textures: false, groundStep: 2, terraces: true, saturation: 1.2, warmth: 0.03, sky: '#a8dcf0' },
 };
 
@@ -83,10 +91,12 @@ function patchMeshBuilder(st: StyleDef) {
       }
       return box(name, { size: d }, scene);
     }
-    return sphere(name, { ...o, segments: Math.min(o.segments ?? 32, st.sphere) }, scene);
+    return sphere(name, { ...o, segments: Math.max(st.minSphere ?? 0, Math.min(o.segments ?? 32, st.sphere)) }, scene);
   };
   MB.CreateCylinder = (name: string, o: any, scene: Scene) => {
-    const t = Math.min(o.tessellation ?? 24, st.cyl);
+    const t0 = o.tessellation ?? 24;
+    // keep deliberate shapes (3-sided A-frame roofs, 4-sided pyramids/cones) as they are
+    const t = st.minCyl && t0 > 4 ? Math.max(st.minCyl, t0) : Math.min(t0, st.cyl);
     if (st.boxes && (o.diameterTop ?? o.diameter ?? 1) > 0.001 && !o.arc) {
       const top = o.diameterTop ?? o.diameter ?? 1;
       const bot = o.diameterBottom ?? o.diameter ?? 1;
@@ -98,13 +108,13 @@ function patchMeshBuilder(st: StyleDef) {
     return cyl(name, { ...o, tessellation: Math.max(3, t) }, scene);
   };
   MB.CreateTorus = (name: string, o: any, scene: Scene) =>
-    torus(name, { ...o, tessellation: Math.max(3, Math.min(o.tessellation ?? 16, st.torus)) }, scene);
+    torus(name, { ...o, tessellation: st.minCyl ? Math.max(st.minCyl, o.tessellation ?? 16) : Math.max(3, Math.min(o.tessellation ?? 16, st.torus)) }, scene);
   MB.CreateIcoSphere = (name: string, o: any, scene: Scene) => {
     if (st.boxes) {
       const r = o.radius ?? 1;
       return box(name, { size: r * 1.6, updatable: true }, scene);
     }
-    return ico(name, { ...o, subdivisions: Math.min(o.subdivisions ?? 4, st.ico) }, scene);
+    return ico(name, { ...o, subdivisions: Math.max(st.minIco ?? 0, Math.min(o.subdivisions ?? 4, st.ico)) }, scene);
   };
 }
 
@@ -350,11 +360,86 @@ for (const m of scene.meshes) if (m !== ground && m !== water && m.isEnabled()) 
 
 // camera: same tilt as the game, a bit closer
 const close = params.get('view') === 'close';
-const cam = close
+const walkCam = params.has('walk');
+const cam = walkCam
+  ? new ArcRotateCamera('cam', -Math.PI / 2 - 0.15, 1.05, 17, new Vector3(0, 1, -8.5), scene)
+  : close
   ? new ArcRotateCamera('cam', -Math.PI / 2 - 0.2, 1.1, 16, new Vector3(-0.5, 1.2, -3), scene)
   : new ArcRotateCamera('cam', -Math.PI / 2 - 0.35, 0.92, 36, new Vector3(1, 0, 0), scene);
 cam.fov = 0.7;
 cam.attachControl(canvas, true);
+
+if (ST.outline) {
+  hemi.intensity = 0.8;
+  sun.intensity = 0.6;
+  for (const m of scene.meshes) {
+    if (m === ground || m === water) continue;
+    m.renderOutline = true;
+    m.outlineWidth = 0.025;
+    m.outlineColor = Color3.FromHexString('#2a1a10');
+  }
+}
+
+// ------------------------------------------------------------ walking test
+// ?walk=current|goofy : units walk in a loop in front of the hut; frames are stepped by __step(dt)
+const walkMode = params.get('walk');
+const walkers: { rig: ReturnType<MeshFactory['unit']>['rig']; root: TransformNode; off: number; spear: boolean }[] = [];
+if (walkMode) {
+  for (const n of placed) if (n.name === 'unit') n.setEnabled(false);
+  const looks: UnitLook[] = ['worker', 'spear', 'leader', 'carrier', 'worker'];
+  looks.forEach((look, i) => {
+    const u = factory.unit(look, teamBlue);
+    u.rig.axe.setEnabled(look === 'worker');
+    u.rig.hammer.setEnabled(false);
+    if (ST.outline) for (const m of u.root.getChildMeshes()) { m.renderOutline = true; m.outlineWidth = 0.025; m.outlineColor = Color3.FromHexString('#2a1a10'); }
+    for (const m of u.root.getChildMeshes()) shadows.addShadowCaster(m, false);
+    walkers.push({ rig: u.rig, root: u.root, off: (i / looks.length) * Math.PI * 2, spear: !!u.rig.spear });
+  });
+}
+let clock = 0;
+function poseWalkers(t: number) {
+  const R = 3.6;
+  const cx = 0;
+  const cz = -9;
+  const speed = 2.4; // m/s
+  for (const w of walkers) {
+    const a = w.off + (t * speed) / R;
+    const x = cx + Math.cos(a) * R;
+    const z = cz + Math.sin(a) * R;
+    w.root.position.set(x, H(x, z), z);
+    w.root.rotation.y = -a; // face along the loop
+    const ph = t * 10 + w.off * 3;
+    const s = Math.sin(ph);
+    const c = Math.cos(ph);
+    const r = w.rig;
+    if (walkMode === 'goofy') {
+      // bow-legged waddle: big side sway, bouncy hop, flappy arms, wobbly lagging head
+      r.legs[0].rotation.set(-s * 0.95, 0, -0.22);
+      r.legs[1].rotation.set(s * 0.95, 0, 0.22);
+      r.arms[0].rotation.set(s * 1.0, 0, -0.55 - Math.abs(s) * 0.45);
+      r.arms[1].rotation.set(-s * 1.0, 0, 0.55 + Math.abs(c) * 0.45);
+      if (w.spear) r.arms[1].rotation.set(-1.0 - s * 0.25, 0, 0.35);
+      r.body.position.y = Math.abs(c) * 0.24;
+      r.body.rotation.set(0.12 + Math.abs(c) * 0.08, Math.sin(ph) * 0.12, s * 0.3);
+      r.head.rotation.set(Math.sin(ph * 2 + 1.2) * 0.18, Math.sin(ph - 0.9) * 0.25, Math.sin(ph - 0.6) * 0.22);
+    } else {
+      r.legs[0].rotation.set(-s * 0.75, 0, 0);
+      r.legs[1].rotation.set(s * 0.75, 0, 0);
+      r.arms[0].rotation.set(s * 0.65, 0, -0.12);
+      r.arms[1].rotation.set(-s * 0.65, 0, 0.12);
+      if (w.spear) r.arms[1].rotation.set(-0.9 - s * 0.1, 0, 0.12);
+      r.body.position.y = Math.abs(c) * 0.09;
+      r.body.rotation.set(0.08, 0, s * 0.1);
+      r.head.rotation.set(0, s * 0.08, 0);
+    }
+  }
+}
+(window as any).__step = (dt: number) => {
+  clock += dt;
+  poseWalkers(clock);
+  scene.render();
+};
+if (walkMode) poseWalkers(0);
 
 // triangle count of the models (not ground) for the label
 let tris = 0;
@@ -364,11 +449,17 @@ for (const m of scene.meshes) {
   tris += idx / 3;
 }
 const label = document.getElementById('label')!;
-label.textContent = `${ST.title}  ·  ${Math.round(tris).toLocaleString('en')} triangles in models`;
+label.textContent = walkMode ? (walkMode === 'goofy' ? 'Goofy walk (new)' : 'Current walk') : `${ST.title}  ·  ${Math.round(tris).toLocaleString('en')} triangles in models`;
 
 scene.executeWhenReady(() => {
   scene.render();
   (window as any).__ready = true;
 });
-engine.runRenderLoop(() => scene.render());
+if (!params.has('still')) engine.runRenderLoop(() => {
+  if (walkMode) {
+    clock += engine.getDeltaTime() / 1000;
+    poseWalkers(clock);
+  }
+  scene.render();
+});
 window.addEventListener('resize', () => engine.resize());
