@@ -26,6 +26,7 @@ import {
   Quaternion,
 } from '@babylonjs/core';
 import { MeshFactory } from '../../game/meshes';
+import { animateUnit } from '../../game/animate';
 import { templates } from '../../map/render';
 import { fbm } from '../../map/noise';
 import { getTexture } from '../textures';
@@ -383,7 +384,7 @@ if (ST.outline) {
 // ------------------------------------------------------------ walking test
 // ?walk=current|goofy : units walk in a loop in front of the hut; frames are stepped by __step(dt)
 const walkMode = params.get('walk');
-const walkers: { rig: ReturnType<MeshFactory['unit']>['rig']; root: TransformNode; off: number; spear: boolean }[] = [];
+const walkers: { rig: ReturnType<MeshFactory['unit']>['rig']; root: TransformNode; off: number; spear: boolean; fake: any }[] = [];
 if (walkMode) {
   for (const n of placed) if (n.name === 'unit') n.setEnabled(false);
   const looks: UnitLook[] = ['worker', 'spear', 'leader', 'carrier', 'worker'];
@@ -393,7 +394,9 @@ if (walkMode) {
     u.rig.hammer.setEnabled(false);
     if (ST.outline) for (const m of u.root.getChildMeshes()) { m.renderOutline = true; m.outlineWidth = 0.025; m.outlineColor = Color3.FromHexString('#2a1a10'); }
     for (const m of u.root.getChildMeshes()) shadows.addShadowCaster(m, false);
-    walkers.push({ rig: u.rig, root: u.root, off: (i / looks.length) * Math.PI * 2, spear: !!u.rig.spear });
+    // a stand-in for the game's Unit so ?walk=game runs the real animateUnit()
+    const fake = { id: i, rig: u.rig, root: u.root, animTime: 0, def: { speed: 4 }, moving: true, action: 'move', order: { type: 'move' }, carryAmount: 0, carryType: null, spears: 3, attackTimer: 0, cooldownNow: 1 };
+    walkers.push({ rig: u.rig, root: u.root, off: (i / looks.length) * Math.PI * 2, spear: !!u.rig.spear, fake });
   });
 }
 let clock = 0;
@@ -412,7 +415,9 @@ function poseWalkers(t: number) {
     const s = Math.sin(ph);
     const c = Math.cos(ph);
     const r = w.rig;
-    if (walkMode === 'goofy') {
+    if (walkMode === 'game') {
+      continue;
+    } else if (walkMode === 'goofy') {
       // bow-legged waddle: big side sway, bouncy hop, flappy arms, wobbly lagging head
       r.legs[0].rotation.set(-s * 0.95, 0, -0.22);
       r.legs[1].rotation.set(s * 0.95, 0, 0.22);
@@ -437,6 +442,7 @@ function poseWalkers(t: number) {
 (window as any).__step = (dt: number) => {
   clock += dt;
   poseWalkers(clock);
+  if (walkMode === 'game') for (const w of walkers) { w.fake.animTime += dt; animateUnit(w.fake, dt); }
   scene.render();
 };
 if (walkMode) poseWalkers(0);
@@ -449,7 +455,7 @@ for (const m of scene.meshes) {
   tris += idx / 3;
 }
 const label = document.getElementById('label')!;
-label.textContent = walkMode ? (walkMode === 'goofy' ? 'Goofy walk (new)' : 'Current walk') : `${ST.title}  ·  ${Math.round(tris).toLocaleString('en')} triangles in models`;
+label.textContent = walkMode ? (walkMode === 'game' ? 'New walk (in game code)' : walkMode === 'goofy' ? 'Goofy walk test' : 'Old walk') : `${ST.title}  ·  ${Math.round(tris).toLocaleString('en')} triangles in models`;
 
 scene.executeWhenReady(() => {
   scene.render();
