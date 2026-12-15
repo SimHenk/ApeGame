@@ -591,6 +591,16 @@ export class Game {
     return ((u.def.gatherTime ?? 1) * GATHER_EFFORT[type]) / (1 + bonus);
   }
 
+  /** Food per minute that a player's finished Farms (and other food buildings) make on their own. */
+  foodIncomePerMinute(p: Player) {
+    let n = 0;
+    for (const b of this.buildings) {
+      const t = b.def.trickle;
+      if (b.owner === p && b.alive && b.complete && t && t.type === 'food') n += (t.amount * 60) / t.interval;
+    }
+    return n;
+  }
+
   /** Food eaten per minute by a player's tribe. */
   foodUpkeepPerMinute(p: Player) {
     const up = p.faction.upkeep;
@@ -1161,7 +1171,8 @@ export class Game {
     const got = Math.min(n, node.amount);
     node.amount -= got;
     this.map.takeResource(node.data.id, got);
-    if (node.amount <= 0) {
+    if (node.amount > 0) this.view.updateResource?.(node.data.id, node.amount / node.maxAmount);
+    else {
       this.view.removeResource(node.data.id);
       if (node.data.type !== 'animal') this.grid.unblock(node.cx, node.cz);
       for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) this.grid.refreshCell(node.cx + dx, node.cz + dz);

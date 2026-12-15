@@ -38,6 +38,8 @@ export interface MapData {
 export interface MapView {
   ground: Mesh;
   removeResource(id: MapResourceData['id']): void;
+  /** Optional: shrink a resource as it is used up. `fill` goes from 1 (full) to 0. */
+  updateResource?(id: MapResourceData['id'], fill: number): void;
 }
 
 export interface MapProvider {

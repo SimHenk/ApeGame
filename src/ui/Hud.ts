@@ -113,21 +113,29 @@ export class Hud {
     const p = this.game.human;
     const store = this.game.storageCap(p);
     for (const r of RESOURCE_TYPES) {
-      this.resEls[r].textContent = String(Math.floor(p.resources[r]));
+      const have = Math.floor(p.resources[r]);
+      setHtml(this.resEls[r], `${have}<small>/${store}</small>`);
       this.resEls[r].classList.toggle('full', p.resources[r] >= store);
-      this.resEls[r].parentElement!.title = `${r}: ${Math.floor(p.resources[r])} of ${store} storage. Build a Storehouse for more room.`;
+      this.resEls[r].parentElement!.title = `${r}: ${have} of ${store} storage. Build a Storehouse for more room.`;
     }
     this.resEls.spears.textContent = String(p.spears);
     const used = this.game.popUsed(p);
     const cap = this.game.popCap(p);
     this.resEls.pop.textContent = `${used}/${cap}`;
     this.resEls.pop.classList.toggle('warn', used >= cap);
-    // hunger: show how fast the tribe eats, and warn when food is about to run out
+    // food per minute: what the Farms make minus what the tribe eats
     const eat = Math.round(this.game.foodUpkeepPerMinute(p));
+    const grow = Math.round(this.game.foodIncomePerMinute(p));
+    const net = grow - eat;
+    const food = Math.floor(p.resources.food);
     const foodBox = this.resEls.food.parentElement!;
-    foodBox.title = `Food: ${Math.floor(p.resources.food)} of ${store} storage. Your tribe eats ${eat} per minute. With no food, everyone starves and gets hurt.`;
-    this.resEls.food.textContent = `${Math.floor(p.resources.food)}${eat ? ` (−${eat}/min)` : ''}`;
-    this.resEls.food.classList.toggle('warn', p.resources.food < eat);
+    foodBox.title =
+      `Food: ${food} of ${store} storage.\n` +
+      `Farms make +${grow} per minute, your tribe eats −${eat} per minute: ${net >= 0 ? '+' : '−'}${Math.abs(net)} per minute.\n` +
+      `Gathering berries and hunting comes on top. With no food, everyone starves and gets hurt.`;
+    const rate = eat || grow ? ` <span class="rate ${net < 0 ? 'neg' : 'pos'}">(${net < 0 ? '−' : '+'}${Math.abs(net)}/min)</span>` : '';
+    setHtml(this.resEls.food, `${food}<small>/${store}</small>${rate}`);
+    this.resEls.food.classList.toggle('warn', net < 0 && p.resources.food < -net);
     const t = Math.floor(this.game.time);
     this.resEls.time.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     this.refreshTimer -= dt;
@@ -562,6 +570,13 @@ export class Hud {
     });
     window.addEventListener('pointerup', () => (dragging = false));
   }
+}
+
+/** Set an element's HTML only when it changed, so the top bar isn't rebuilt every frame. */
+function setHtml(el: HTMLElement, html: string) {
+  if (el.dataset.html === html) return;
+  el.dataset.html = html;
+  el.innerHTML = html;
 }
 
 function costText(c: Cost) {

@@ -12,6 +12,7 @@ export const jungleMapProvider: MapProvider = {
       ground: view.ground,
       // the map view hides depleted resources by itself
       removeResource: () => {},
+      updateResource: (id, fill) => view.updateResource(Number(id), fill),
     };
   },
 };
