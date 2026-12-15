@@ -2,11 +2,14 @@ export type ResourceType = 'wood' | 'stone' | 'food' | 'iron';
 export const RESOURCE_TYPES: ResourceType[] = ['wood', 'stone', 'food', 'iron'];
 /** Some resources are harder to work: gather time is multiplied by this. */
 export const GATHER_EFFORT: Record<ResourceType, number> = { wood: 1, stone: 1, food: 1, iron: 1.6 };
-export type Cost = Partial<Record<ResourceType, number>>;
+/** A price. `spears` are taken from the tribe's spear stock (made at the Armory). */
+export type Cost = Partial<Record<ResourceType | 'spears', number>>;
+export type CostKey = keyof Cost;
+export const COST_KEYS: CostKey[] = [...RESOURCE_TYPES, 'spears'];
 
 /** Simple description of how a unit looks, built from primitive shapes. */
-export type UnitLook = 'worker' | 'spear' | 'archer' | 'carrier' | 'leader';
-export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks' | 'tower' | 'workshop' | 'storage';
+export type UnitLook = 'worker' | 'spear' | 'archer' | 'carrier' | 'leader' | 'clubber';
+export type BuildingLook = 'mainHut' | 'house' | 'farm' | 'barracks' | 'tower' | 'workshop' | 'storage' | 'armory';
 
 /** An alternative attack a unit can switch to. */
 export interface AttackDef {
@@ -35,13 +38,6 @@ export interface UnitDef {
   /** Fighting unit: auto-attacks enemies nearby and counts as army. */
   warrior?: boolean;
   /**
-   * If set, this unit is not trained but made by arming an existing unit of
-   * the given id at a building that lists it in `arms`.
-   */
-  armedFrom?: string;
-  /** Seconds a unit stands at the building while being armed. */
-  armTime?: number;
-  /**
    * Spear units: how many spears they can hold. The main attack (damage,
    * attackRange...) is the throw and uses up one spear.
    */
@@ -50,10 +46,6 @@ export interface UnitDef {
   spearBag?: number;
   /** Only one alive (or in training) at a time, e.g. the Leader. */
   unique?: boolean;
-  /** Hotkey for the "make this unit" button shown on the units it's made from. */
-  armHotkey?: string;
-  /** Price of one new spear at the Weapon Hut. */
-  spearCost?: Cost;
   /** Melee stance: stab with the spear instead of throwing it. */
   melee?: AttackDef;
   /** Attack used when the unit has no spear left (bare fists). */
@@ -92,8 +84,10 @@ export interface BuildingDef {
   size: number;
   trains?: string[];
   researches?: string[];
-  /** Units this building can arm existing units into (see UnitDef.armedFrom). */
-  arms?: string[];
+  /** Makes spears for the tribe's spear stock, a batch at a time. */
+  makesSpears?: { count: number; cost: Cost; time: number; hotkey: string };
+  /** Spear units and Spear Carriers walk here to pick up spears from the stock. */
+  spearStore?: boolean;
   dropOff?: boolean;
   popProvided?: number;
   /** Passive income, e.g. farms. */
@@ -116,7 +110,7 @@ export interface TowerDef {
   /** A spear unit inside throws this much further than on the ground. */
   spearRangeBonus: number;
   maxSpears: number;
-  /** Spears loaded per click, paid at the unit's spearCost. */
+  /** Spears loaded per click, taken from the tribe's spear stock. */
   spearLoad: number;
 }
 

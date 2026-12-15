@@ -2,8 +2,8 @@ import type { FactionDef } from './types';
 
 /**
  * Homo sapiens: clever planners. Strong economy through farming and
- * better weapons through research. Everyone starts as a gatherer;
- * gatherers are armed at the Weapon Hut to become Spear Throwers.
+ * better weapons through research. The Armory makes spears, the
+ * Barracks trains fighters who use them.
  */
 export const HUMANS: FactionDef = {
   id: 'humans',
@@ -12,7 +12,7 @@ export const HUMANS: FactionDef = {
   playable: true,
   mainBuilding: 'campfireHall',
   worker: 'gatherer',
-  buildMenu: ['campfireHall', 'hut', 'farm', 'storehouse', 'warLodge', 'toolMaker', 'tower'],
+  buildMenu: ['campfireHall', 'hut', 'farm', 'storehouse', 'armory', 'barracks', 'toolMaker', 'tower'],
   // no base at the start: walk somewhere and build the Campfire Hall yourself
   startUnits: ['gatherer', 'gatherer', 'gatherer', 'gatherer', 'gatherer'],
   startResources: { wood: 400, stone: 180, food: 200, iron: 0 },
@@ -46,23 +46,19 @@ export const HUMANS: FactionDef = {
       id: 'spearThrower',
       name: 'Spear Thrower',
       description:
-        'A gatherer with a spear. Throw stance: one throw kills almost anything, but then the spear is gone. Melee stance: keeps the spear and stabs (3 hits to kill a warrior). A clumsy gatherer.',
-      // made from a gatherer at the Weapon Hut, not trained
-      cost: { wood: 35, stone: 15, food: 15 },
-      trainTime: 0,
-      armedFrom: 'gatherer',
-      armTime: 3,
+        'Trained at the Barracks with a spear from the Armory. Throw stance: one throw kills almost anything, but then the spear is gone. Melee stance: keeps the spear and stabs (3 hits to kill a warrior). A clumsy gatherer.',
+      cost: { food: 40, wood: 10, spears: 1 },
+      trainTime: 12,
       pop: 1,
       hp: 75,
       armor: 1,
       speed: 4.2,
-      // the throw: one-shots anything but the Leader and buildings
+      // the throw: one-shots anything but the Leader, Clubbers and buildings
       damage: 100,
       attackRange: 7,
       attackCooldown: 1.5,
       projectile: true,
       maxSpears: 1,
-      spearCost: { wood: 10, stone: 5 },
       // 26 - 1 armor = 25: three stabs kill a Spear Thrower (75 HP)
       melee: { damage: 26, range: 1.0, cooldown: 1.2 },
       unarmed: { damage: 3, range: 0.6, cooldown: 1.5 },
@@ -73,16 +69,33 @@ export const HUMANS: FactionDef = {
       gatherTime: 1.8,
       look: 'spear',
       hotkey: 'Q',
-      armHotkey: 'D',
+    },
+    clubber: {
+      id: 'clubber',
+      name: 'Clubber',
+      description:
+        'A tough brute with a heavy club. Needs no spears and never runs out. Thick hide: survives one thrown spear. Slower than spear units.',
+      cost: { food: 50, wood: 30 },
+      trainTime: 14,
+      pop: 1,
+      hp: 110,
+      armor: 2,
+      speed: 3.9,
+      // 18 - 1 armor = 17: five hits kill a Spear Thrower, a thrown spear (100 - 2) leaves it at 12 HP
+      damage: 18,
+      attackRange: 0.9,
+      attackCooldown: 1.0,
+      sightRange: 11,
+      warrior: true,
+      look: 'clubber',
+      hotkey: 'W',
     },
     spearCarrier: {
       id: 'spearCarrier',
       name: 'Spear Carrier',
-      description: 'Carries a bag of up to 10 spears and hands them to Spear Throwers nearby. Refills the bag at the Weapon Hut. Does not fight.',
-      cost: { wood: 20, food: 20 },
-      trainTime: 0,
-      armedFrom: 'gatherer',
-      armTime: 2,
+      description: 'Carries a bag of up to 10 spears and hands them to Spear Throwers nearby. Fills the bag from the spear stock at the Armory. Does not fight.',
+      cost: { food: 35, wood: 15 },
+      trainTime: 10,
       pop: 1,
       hp: 50,
       armor: 0,
@@ -92,10 +105,8 @@ export const HUMANS: FactionDef = {
       attackCooldown: 1.5,
       sightRange: 12,
       spearBag: 10,
-      spearCost: { wood: 10, stone: 5 },
       look: 'carrier',
-      hotkey: 'W',
-      armHotkey: 'C',
+      hotkey: 'E',
     },
     leader: {
       id: 'leader',
@@ -160,25 +171,39 @@ export const HUMANS: FactionDef = {
       look: 'farm',
       hotkey: 'E',
     },
-    warLodge: {
-      id: 'warLodge',
-      name: 'Weapon Hut',
-      description: 'Makes throwing spears. Arm your gatherers here to turn them into Spear Throwers.',
+    armory: {
+      id: 'armory',
+      name: 'Armory',
+      description: 'Makes spears for your spear stock. Spear Throwers and Spear Carriers come here to pick up new spears. Researches better spearheads.',
+      cost: { wood: 120, stone: 50 },
+      buildTime: 25,
+      hp: 700,
+      armor: 2,
+      size: 5,
+      makesSpears: { count: 5, cost: { wood: 50, stone: 25 }, time: 15, hotkey: 'Q' },
+      spearStore: true,
+      researches: ['flintTips', 'ironTips'],
+      look: 'armory',
+      hotkey: 'V',
+    },
+    barracks: {
+      id: 'barracks',
+      name: 'Barracks',
+      description: 'Trains Spear Throwers (need a spear from the stock), Clubbers and Spear Carriers.',
       cost: { wood: 150, stone: 60 },
       buildTime: 30,
       hp: 900,
       armor: 2,
       size: 6,
-      arms: ['spearThrower', 'spearCarrier'],
-      researches: ['flintTips', 'ironTips'],
+      trains: ['spearThrower', 'clubber', 'spearCarrier'],
       look: 'barracks',
-      hotkey: 'V',
+      hotkey: 'B',
     },
     tower: {
       id: 'tower',
       name: 'Lookout Tower',
       description:
-        'Load it with stones and it throws them at enemies (weak). Put a Spear Thrower inside (right click the tower) and it throws deadly spears from up high, using the spears you load.',
+        'Load it with stones and it throws them at enemies (weak). Put a Spear Thrower inside (right click the tower) and it throws deadly spears from up high, using spears you load from your stock.',
       cost: { wood: 90, stone: 40 },
       buildTime: 25,
       hp: 500,
@@ -229,21 +254,21 @@ export const HUMANS: FactionDef = {
     flintTips: {
       id: 'flintTips',
       name: 'Sharpened Flint',
-      description: '+4 melee damage for Spear Throwers.',
+      description: '+4 melee damage for Spear Throwers and Clubbers.',
       cost: { wood: 100, stone: 120 },
       researchTime: 40,
       damageBonus: 4,
-      affects: ['spearThrower'],
+      affects: ['spearThrower', 'clubber'],
       hotkey: 'E',
     },
     ironTips: {
       id: 'ironTips',
       name: 'Iron Spearheads',
-      description: '+10 melee damage for Spear Throwers. Stabs kill in 2 hits.',
+      description: '+10 melee damage for Spear Throwers and Clubbers. Stabs kill in 2 hits.',
       cost: { wood: 60, iron: 80 },
       researchTime: 45,
       damageBonus: 10,
-      affects: ['spearThrower'],
+      affects: ['spearThrower', 'clubber'],
       hotkey: 'R',
     },
     stoneAxes: {

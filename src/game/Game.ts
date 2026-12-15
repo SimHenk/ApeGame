@@ -10,7 +10,7 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import type { BuildingDef, Cost, FactionDef, ResourceType, UnitDef } from '../data/types';
-import { GATHER_EFFORT, RESOURCE_TYPES } from '../data/types';
+import { COST_KEYS, GATHER_EFFORT, RESOURCE_TYPES } from '../data/types';
 import type { MapData, MapProvider, MapView } from '../world/mapTypes';
 import { Building, Entity, Order, Player, Projectile, ResourceNode, Unit } from './entities';
 import { Grid, Point } from './Grid';
@@ -147,6 +147,8 @@ export class Game {
     u.x = at.x;
     u.z = at.z;
     u.lastPos = { x: at.x, z: at.z };
+    // spear units are trained with their spear (paid from the stock); carriers start with an empty bag
+    u.spears = def.maxSpears ?? 0;
     u.facing = Math.atan2(this.map.size / 2 - at.x, this.map.size / 2 - at.z);
     this.buildUnitVisual(u);
     this.units.push(u);
@@ -169,46 +171,19 @@ export class Game {
     this.tagMeshes(u);
   }
 
-  /** Turn a unit into another unit type in place (e.g. gatherer -> Spear Thrower). */
-  convertUnit(u: Unit, def: UnitDef) {
-    const ratio = u.hp / u.maxHp;
-    const facing = u.root.rotation.y;
-    u.root.dispose();
-    u.def = def;
-    u.maxHp = def.hp;
-    u.hp = Math.max(1, Math.round(def.hp * ratio));
-    u.attackTimer = 0;
-    u.spears = def.maxSpears ?? 0;
-    this.buildUnitVisual(u);
-    u.root.rotation.y = facing;
-    this.syncUnitVisual(u, 0);
-  }
-
-  /** What refilling a spear unit's hands costs. */
-  restockCost(u: Unit): Cost {
-    const per = u.def.spearCost ?? {};
-    const n = this.restockCount(u);
-    const out: Cost = {};
-    for (const r of RESOURCE_TYPES) if (per[r]) out[r] = per[r]! * n;
-    return out;
-  }
-
-  /** How many spears a unit would buy now: what's missing, limited by what we can pay for. */
+  /** How many spears a unit would take from the stock now: what's missing, limited by the stock. */
   restockCount(u: Unit): number {
     const missing = Math.max(0, this.spearCapacity(u) - u.spears);
-    const per = u.def.spearCost ?? {};
-    let n = missing;
-    for (const r of RESOURCE_TYPES) if (per[r]) n = Math.min(n, Math.floor(u.owner.resources[r] / per[r]!));
-    return n;
+    return Math.min(missing, u.owner.spears);
   }
 
   spearCapacity(u: Unit) {
     return u.def.maxSpears ?? u.def.spearBag ?? 0;
   }
 
-  /** Buildings of a player that can arm units into the given unit type. */
-  armingBuildings(p: Player, into: string) {
-    return this.buildings.filter((b) => b.owner === p && b.alive && b.complete && b.def.arms?.includes(into));
+  /** Finished buildings of a player where units pick up spears (the Armory). */
+  spearStores(p: Player) {
+    return this.buildings.filter((b) => b.owner === p && b.alive && b.complete && b.def.spearStore);
   }
 
   createBuilding(owner: Player, def: BuildingDef, cx: number, cz: number, complete: boolean): Building {
@@ -251,17 +226,23 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- economy
+  /** What a player has of a resource, or of spears in the stock. */
+  have(p: Player, k: keyof Cost) {
+    return k === 'spears' ? p.spears : p.resources[k];
+  }
   canAfford(p: Player, cost: Cost) {
-    return RESOURCE_TYPES.every((r) => p.resources[r] >= (cost[r] ?? 0));
+    return COST_KEYS.every((k) => this.have(p, k) >= (cost[k] ?? 0));
   }
   pay(p: Player, cost: Cost) {
     for (const r of RESOURCE_TYPES) p.resources[r] -= cost[r] ?? 0;
+    p.spears -= cost.spears ?? 0;
   }
   refund(p: Player, cost: Cost) {
     for (const r of RESOURCE_TYPES) p.resources[r] += cost[r] ?? 0;
+    p.spears += cost.spears ?? 0;
   }
   missing(p: Player, cost: Cost): string {
-    return RESOURCE_TYPES.filter((r) => p.resources[r] < (cost[r] ?? 0)).join(' and ');
+    return COST_KEYS.filter((k) => this.have(p, k) < (cost[k] ?? 0)).join(' and ');
   }
   /** How much of each resource the player can keep. */
   storageCap(p: Player) {
@@ -334,13 +315,18 @@ export class Game {
   }
 
   /** Queue a unit or upgrade. Returns an error message, or null on success. */
-  enqueue(b: Building, kind: 'unit' | 'upgrade', id: string): string | null {
+  enqueue(b: Building, kind: 'unit' | 'upgrade' | 'spears', id: string): string | null {
     const p = b.owner;
     if (!b.complete) return 'Building is not finished yet';
     if (b.queue.length >= 5) return 'Queue is full';
     let cost: Cost;
     let time: number;
-    if (kind === 'unit') {
+    if (kind === 'spears') {
+      const make = b.def.makesSpears;
+      if (!make) return 'This building does not make spears';
+      cost = make.cost;
+      time = make.time;
+    } else if (kind === 'unit') {
       const def = p.faction.units[id];
       if (def.unique && this.hasUnique(p, id)) return `You already have a ${def.name}`;
       cost = def.cost;
@@ -363,8 +349,14 @@ export class Game {
     const item = b.queue[index];
     if (!item) return;
     b.queue.splice(index, 1);
+    this.refund(b.owner, this.queueCost(b, item));
+  }
+
+  /** What a queued item was paid with. */
+  queueCost(b: Building, item: { kind: 'unit' | 'upgrade' | 'spears'; id: string }): Cost {
     const f = b.owner.faction;
-    this.refund(b.owner, item.kind === 'unit' ? f.units[item.id].cost : f.upgrades[item.id].cost);
+    if (item.kind === 'spears') return b.def.makesSpears?.cost ?? {};
+    return item.kind === 'unit' ? f.units[item.id].cost : f.upgrades[item.id].cost;
   }
 
   canPlace(def: BuildingDef, cx: number, cz: number) {
@@ -408,7 +400,7 @@ export class Game {
 
   // ---------------------------------------------------------------- orders
   private setOrder(u: Unit, order: Order) {
-    this.refundArming(u);
+    this.returnSpears(u);
     if (u.order.type === 'garrison' && u.order.inside && order.type !== 'garrison') this.leaveTower(u);
     u.order = order;
     u.path = [];
@@ -418,12 +410,12 @@ export class Game {
     u.autoTarget = false;
   }
 
-  /** Give back the weapon cost if a unit is pulled away mid-arming. */
-  private refundArming(u: Unit) {
+  /** Put spears back in the stock if a unit is pulled away mid-restock. */
+  private returnSpears(u: Unit) {
     const o = u.order;
-    if (o.type !== 'arm' || !o.paid) return;
-    o.paid = false;
-    if (o.cost) this.refund(u.owner, o.cost);
+    if (o.type !== 'restock' || !o.taken) return;
+    u.owner.spears += o.taken;
+    o.taken = 0;
   }
 
   orderMove(units: Unit[], target: Point, attackMove = false) {
@@ -454,19 +446,17 @@ export class Game {
   }
 
   /**
-   * Send units to the nearest building that can arm them into `into`.
-   * They pay when they arrive. Returns how many units were sent.
+   * Send spear units / carriers to the nearest Armory to pick up spears from
+   * the stock. Returns how many units were sent.
    */
-  orderArm(units: Unit[], into: string, at?: Building): number {
+  orderRestock(units: Unit[], at?: Building): number {
     let sent = 0;
     for (const u of units) {
-      const def = u.owner.faction.units[into];
-      const restock = into === u.def.id && this.spearCapacity(u) > 0;
-      if (!def || (def.armedFrom !== u.def.id && !restock)) continue;
-      let b = at && at.alive && at.complete && at.def.arms?.includes(into) ? at : null;
+      if (this.spearCapacity(u) <= 0) continue;
+      let b = at && at.alive && at.complete && at.def.spearStore ? at : null;
       if (!b) {
         let bestD = Infinity;
-        for (const x of this.armingBuildings(u.owner, into)) {
+        for (const x of this.spearStores(u.owner)) {
           const d = x.edgeDistance(u);
           if (d < bestD) {
             bestD = d;
@@ -475,7 +465,7 @@ export class Game {
         }
       }
       if (!b) continue;
-      this.setOrder(u, { type: 'arm', building: b, into, paid: false });
+      this.setOrder(u, { type: 'restock', building: b, taken: 0 });
       sent++;
     }
     return sent;
@@ -692,20 +682,13 @@ export class Game {
       b.stones += n;
       return null;
     }
-    const n = Math.min(t.spearLoad, t.maxSpears - b.spears);
-    if (n <= 0) return 'The tower is full of spears';
-    const cost = this.towerSpearCost(b, n);
-    if (!this.canAfford(p, cost)) return `Not enough ${this.missing(p, cost)}`;
-    this.pay(p, cost);
+    const room = t.maxSpears - b.spears;
+    if (room <= 0) return 'The tower is full of spears';
+    if (p.spears <= 0) return 'No spears in stock. Make some at the Armory';
+    const n = Math.min(t.spearLoad, room, p.spears);
+    p.spears -= n;
     b.spears += n;
     return null;
-  }
-
-  towerSpearCost(b: Building, n = b.def.tower?.spearLoad ?? 0): Cost {
-    const per = Object.values(b.owner.faction.units).find((d) => d.maxSpears)?.spearCost ?? {};
-    const out: Cost = {};
-    for (const r of RESOURCE_TYPES) if (per[r]) out[r] = per[r]! * n;
-    return out;
   }
 
   /**
@@ -750,13 +733,6 @@ export class Game {
       mesh.position.set(b.x, y, b.z);
       this.projectiles.push({ mesh, x: b.x, y, z: b.z, target, damage: t.stoneDamage, speed: 13, attacker: b });
     }
-  }
-
-  /** Spears paid for in a restock cost. */
-  private countFromCost(u: Unit, cost: Cost | undefined): number {
-    const per = u.def.spearCost ?? {};
-    for (const r of RESOURCE_TYPES) if (per[r] && cost?.[r]) return Math.round(cost[r]! / per[r]!);
-    return this.spearCapacity(u);
   }
 
   /**
@@ -808,7 +784,7 @@ export class Game {
     switch (o.type) {
       case 'idle': {
         if (this.spearCapacity(u) > 0 && u.spears < (u.def.maxSpears ?? 1)) {
-          // out of spears: walk to the Weapon Hut for more, if we can pay.
+          // out of spears: walk to the Armory for more, if the stock has some.
           // Throwers wait instead if a Spear Carrier with spears is close.
           u.restockTimer -= dt;
           if (u.restockTimer <= 0) {
@@ -816,7 +792,7 @@ export class Game {
             const carrierNear = !!u.def.maxSpears && this.units.some((c) => c.alive && c.owner === u.owner && c.def.spearBag && c.spears > 0 && Math.hypot(c.x - u.x, c.z - u.z) < 15);
             // a carrier only walks back once it can fill at least half its bag
             const minBuy = u.def.spearBag ? Math.ceil(u.def.spearBag / 2) : 1;
-            if (!carrierNear && this.restockCount(u) >= Math.min(minBuy, this.spearCapacity(u) - u.spears)) this.orderArm([u], u.def.id);
+            if (!carrierNear && this.restockCount(u) >= Math.min(minBuy, this.spearCapacity(u) - u.spears)) this.orderRestock([u]);
           }
         }
         if (u.def.spearBag) this.carrierScan(u, dt, null);
@@ -1007,51 +983,39 @@ export class Game {
         u.spears -= n;
         t.spears += n;
         // a thrower walking to the hut for a spear can stop now
-        if (t.order.type === 'arm' && t.order.into === t.def.id) this.setOrder(t, { type: 'idle' });
+        if (t.order.type === 'restock') this.setOrder(t, { type: 'idle' });
         this.endResupply(u, o.resume);
         break;
       }
-      case 'arm': {
+      case 'restock': {
         const b = o.building;
-        const def = u.owner.faction.units[o.into];
-        if (!b.alive || !b.complete || !def) {
+        if (!b.alive || !b.complete) {
           this.setOrder(u, { type: 'idle' });
           break;
         }
-        const restock = o.into === u.def.id;
-        const cost = restock ? this.restockCost(u) : def.cost;
         if (b.edgeDistance(u) - u.radius > 0.7) {
           this.moveTowards(u, b, dt, 0);
           break;
         }
         u.path = [];
         u.facing = Math.atan2(b.x - u.x, b.z - u.z);
-        if (!o.paid) {
-          if (!this.canAfford(u.owner, cost)) {
-            if (u.owner === this.human) this.message(`Not enough ${this.missing(u.owner, cost)} for ${restock ? 'new spears' : `a ${def.name}`}`);
+        if (!o.taken) {
+          const n = this.restockCount(u);
+          if (n <= 0) {
+            if (u.owner === this.human) this.message('No spears in stock. Make some at the Armory');
             u.restockTimer = 15; // don't walk straight back
             this.setOrder(u, { type: 'idle' });
             break;
           }
-          this.pay(u.owner, cost);
-          o.paid = true;
-          o.cost = cost;
+          u.owner.spears -= n;
+          o.taken = n;
         }
         u.action = 'work';
         u.workTimer += dt;
-        if (restock && u.workTimer >= 1.5) {
-          o.paid = false;
-          u.spears = Math.min(this.spearCapacity(u), u.spears + this.countFromCost(u, o.cost));
+        if (u.workTimer >= 1.5) {
+          u.spears = Math.min(this.spearCapacity(u), u.spears + o.taken);
+          o.taken = 0;
           this.setOrder(u, { type: 'idle' });
-          this.sendToRally(u, b);
-          break;
-        }
-        if (!restock && u.workTimer >= (def.armTime ?? 3)) {
-          o.paid = false; // spent
-          this.convertUnit(u, def);
-          this.setOrder(u, { type: 'idle' });
-          if (u.owner === this.human) this.message(`${def.name} ready`);
-          this.sendToRally(u, b);
         }
         break;
       }
@@ -1247,7 +1211,7 @@ export class Game {
   kill(e: Entity) {
     if (!e.alive) return;
     if (e instanceof Unit) {
-      this.refundArming(e);
+      this.returnSpears(e);
       if (e.order.type === 'garrison' && e.order.building.garrison === e) e.order.building.garrison = null;
     }
     if (e instanceof Building && e.garrison) {
@@ -1293,7 +1257,9 @@ export class Game {
     item.remaining -= dt;
     if (item.remaining > 0) return;
     b.queue.shift();
-    if (item.kind === 'unit') {
+    if (item.kind === 'spears') {
+      b.owner.spears += b.def.makesSpears?.count ?? 0;
+    } else if (item.kind === 'unit') {
       const def = b.owner.faction.units[item.id];
       const u = this.spawnNear(b, def);
       this.sendToRally(u, b);

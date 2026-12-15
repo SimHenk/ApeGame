@@ -1,5 +1,5 @@
 import type { Mesh, TransformNode } from '@babylonjs/core';
-import type { BuildingDef, Cost, FactionDef, ResourceType, UnitDef } from '../data/types';
+import type { BuildingDef, FactionDef, ResourceType, UnitDef } from '../data/types';
 import type { MapResourceData, MapResourceKind } from '../world/mapTypes';
 import type { Point } from './Grid';
 import type { UnitRig } from './meshes';
@@ -7,6 +7,8 @@ import type { UnitRig } from './meshes';
 export class Player {
   resources: Record<ResourceType, number>;
   upgrades = new Set<string>();
+  /** Spear stock: made at the Armory, used to train Spear Throwers, restock and load towers. */
+  spears = 0;
   defeated = false;
   constructor(
     public index: number,
@@ -49,8 +51,8 @@ export type Order =
   | { type: 'gather'; node: ResourceNode; approach?: Point | null; misses?: number }
   | { type: 'return'; resume?: ResourceNode; resumeType?: ResourceType; resumeAt?: Point }
   | { type: 'build'; building: Building }
-  /** walk to a building (e.g. Weapon Hut) and get turned into another unit */
-  | { type: 'arm'; building: Building; into: string; paid: boolean; cost?: Cost }
+  /** walk to the Armory and take spears from the tribe's stock */
+  | { type: 'restock'; building: Building; taken: number }
   /** sitting inside a tower */
   | { type: 'garrison'; building: Building; inside: boolean }
   /** Spear Carrier walks to a spear unit and hands over spears */
@@ -108,7 +110,7 @@ export class Unit extends Entity {
 }
 
 export interface QueueItem {
-  kind: 'unit' | 'upgrade';
+  kind: 'unit' | 'upgrade' | 'spears';
   id: string;
   total: number;
   remaining: number;
